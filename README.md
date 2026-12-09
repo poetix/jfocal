@@ -326,17 +326,17 @@ read them as ratios rather than absolutes.
 
 | Operation | jfocal | Handwritten |
 | --- | --- | --- |
-| `get` four levels deep, path in a static field | 12.7 ns | 0.8 ns |
-| `set` four levels deep, path in a static field | 35.8 ns, 168 B | 11.6 ns, 128 B |
-| the same `set`, path built at the call site | 45.1 ns, 504 B | |
-| `set` at depth 64 | 348 ns, 1.8 KB | |
-| `modify` every element of a 10,000-element list | 341 µs | 285 µs |
-| `toList` over the same list | 104 µs | 44 µs |
-| `update(...).with(...)`, 5 bindings, 4 records deep | 163 ns, 872 B | 12.7 ns, 128 B |
-| the same 5 bindings applied one at a time | 100 ns, 568 B | |
+| `get` four levels deep, path in a static field | 13.0 ns | 1.1 ns |
+| `set` four levels deep, path in a static field | 36.5 ns, 168 B | 12.2 ns, 128 B |
+| the same `set`, path built at the call site | 47.2 ns, 536 B | |
+| `set` at depth 64 | 337 ns, 1.8 KB | |
+| `modify` every element of a 10,000-element list | 340 µs | 300 µs |
+| `toList` over the same list | 101 µs | 44 µs |
+| `update(...).with(...)`, 5 bindings, 4 records deep | 162 ns, 896 B | 12.5 ns, 128 B |
+| the same 5 bindings applied one at a time | 104 ns, 568 B | |
 
 The cost of a deep `set` grows linearly with depth, and so does the cost of building a path. Each
-step adds one link to a shared chain, so a path of depth 64 is built in 0.37 µs.
+step adds one link to a shared chain, so a path of depth 64 is built in 0.38 µs.
 
 What to watch for:
 
@@ -349,14 +349,15 @@ What to watch for:
   | n | `update` | one at a time |
   | --- | --- | --- |
   | 1 | 36 ns | 34 ns |
-  | 2 | 79 ns | 60 ns |
-  | 4 | 112 ns | 120 ns |
-  | 8 | 152 ns | 246 ns |
-  | 16 | 236 ns | 486 ns |
+  | 2 | 78 ns | 59 ns |
+  | 4 | 110 ns | 121 ns |
+  | 8 | 148 ns | 248 ns |
+  | 16 | 234 ns | 479 ns |
 
-  Reading the four records into drafts and building them again costs about 80 ns, and each
-  binding about 9 ns on top. Applied one at a time, each binding copies the whole path, about
-  30 ns at this depth. A run of one binding skips the draft, so `update` is never much slower than a copy.
+  Reading the four records into drafts and building them again costs about 70 ns, and each
+  binding about 10 ns on top. Applied one at a time, each binding copies the whole path, about
+  30 ns at this depth. A run of one binding skips the draft, so `update` is never much slower
+  than a copy.
   The cost per record is mostly calls the JIT cannot inline: one `read` and one `build` per record,
   through a call site that sees every record type. Handwritten code has no such calls, which is
   why it is ten times faster than either.
