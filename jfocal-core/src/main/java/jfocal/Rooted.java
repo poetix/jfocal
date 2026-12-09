@@ -6,19 +6,19 @@ import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Optics that start at a record component: a {@link ComponentLens} (the root) followed by any
- * optic from the component (the rest).
+ * Optics that start with a {@link Chain} of record component lenses, followed by an optional tail:
+ * any other optic, from the end of the chain.
  *
- * <p>Composing keeps the root, so a binding made from a rooted optic is still a {@link
- * Binding.Component}: "update this component with this function". An {@link Updater} applies it to
- * the record's draft, however deep the path goes, and the record is built once.
+ * <p>Composing with another component lens extends the chain while there is no tail; anything else
+ * starts or extends the tail. Bindings made from these optics are {@link Binding.Component}s, which
+ * an {@link Updater} applies through drafts: see {@link Chain#write}.
  *
  * <p>{@link ComponentLens#then} creates these; generated paths compose through it.
  */
 final class Rooted {
   private Rooted() {}
 
-  /** A rooted optic that can narrow a nullable focus without losing its root. */
+  /** A rooted optic that can narrow a nullable focus without losing its chain. */
   interface Narrowing {
     /** {@link Optics#nonNull} of this optic, still rooted. */
     Traversal<?, ?> narrowed();
@@ -30,151 +30,251 @@ final class Rooted {
     return Affine.from(c -> c == null ? Optional.empty() : Optional.of((A) c), (c, a) -> (C) a);
   }
 
-  static final class RootedLens<S, D, C extends @Nullable Object, A extends @Nullable Object>
-      implements Lens<S, A>, Narrowing {
-    private final ComponentLens<S, D, C> root;
-    private final Lens<C, A> rest;
+  @SuppressWarnings({"unchecked", "NullAway"})
+  static <S, C extends @Nullable Object, B extends @Nullable Object> Lens<S, B> lens(
+      Chain<S, C> chain, Lens<C, B> next) {
+    if (next instanceof ComponentLens<?, ?, ?> link) {
+      return new RootedLens<>(chain.then((ComponentLens<?, ?, B>) link), null);
+    }
+    return new RootedLens<>(chain, next);
+  }
 
-    RootedLens(ComponentLens<S, D, C> root, Lens<C, A> rest) {
-      this.root = root;
-      this.rest = rest;
+  @SuppressWarnings({"unchecked", "NullAway"})
+  static <S, C extends @Nullable Object, B extends @Nullable Object> Affine<S, B> affine(
+      Chain<S, C> chain, @Nullable Affine<C, B> next) {
+    if (next == null) {
+      return new RootedAffine<>((Chain<S, B>) chain, null);
+    }
+    if (next instanceof ComponentLens<?, ?, ?> link) {
+      return new RootedAffine<>(chain.then((ComponentLens<?, ?, B>) link), null);
+    }
+    return new RootedAffine<>(chain, next);
+  }
+
+  @SuppressWarnings({"unchecked", "NullAway"})
+  static <S, C extends @Nullable Object, B extends @Nullable Object> Traversal<S, B> traversal(
+      Chain<S, C> chain, @Nullable Traversal<C, B> next) {
+    if (next == null) {
+      return new RootedTraversal<>((Chain<S, B>) chain, null);
+    }
+    if (next instanceof ComponentLens<?, ?, ?> link) {
+      return new RootedTraversal<>(chain.then((ComponentLens<?, ?, B>) link), null);
+    }
+    return new RootedTraversal<>(chain, next);
+  }
+
+  /**
+   * Shared logic: a chain to {@code C}, then an optional tail from {@code C} to {@code A}. With no
+   * tail, {@code C} is {@code A}.
+   */
+  @SuppressWarnings({"unchecked", "NullAway"})
+  private abstract static class Base<S, C extends @Nullable Object, A extends @Nullable Object, T extends Traversal<C, A>>
+      implements Narrowing {
+    final Chain<S, C> chain;
+    final @Nullable T tail;
+
+    Base(Chain<S, C> chain, @Nullable T tail) {
+      this.chain = chain;
+      this.tail = tail;
+    }
+
+    final S setAt(S source, A value) {
+      return chain.modify(source, c -> tail == null ? (C) value : tail.set(c, value));
+    }
+
+    final S modifyAt(S source, UnaryOperator<A> f) {
+      return chain.modify(source, c -> tail == null ? (C) f.apply((A) c) : tail.modify(c, f));
+    }
+
+    final Binding<S> bindValue(A value) {
+      return chain.bind(c -> tail == null ? (C) value : tail.set(c, value));
+    }
+
+    final Binding<S> bindFunction(UnaryOperator<A> f) {
+      return chain.bind(c -> tail == null ? (C) f.apply((A) c) : tail.modify(c, f));
+    }
+
+    final void visit(S source, Consumer<? super A> action) {
+      if (!chain.reaches(source)) {
+        return;
+      }
+      C c = chain.get(source);
+      if (tail == null) {
+        action.accept((A) c);
+      } else {
+        tail.forEach(c, action);
+      }
+    }
+
+    final Optional<A> findAt(S source) {
+      if (!chain.reaches(source)) {
+        return Optional.empty();
+      }
+      C c = chain.get(source);
+      if (tail == null) {
+        return Optional.ofNullable((A) c);
+      }
+      return ((Affine<C, A>) tail).find(c);
+    }
+  }
+
+  @SuppressWarnings({"unchecked", "NullAway"})
+  static final class RootedLens<S, C extends @Nullable Object, A extends @Nullable Object>
+      extends Base<S, C, A, Lens<C, A>> implements Lens<S, A> {
+
+    RootedLens(Chain<S, C> chain, @Nullable Lens<C, A> tail) {
+      super(chain, tail);
     }
 
     @Override
     public A get(S source) {
-      return rest.get(root.get(source));
+      C c = chain.get(source);
+      return tail == null ? (A) c : tail.get(c);
     }
 
     @Override
     public S set(S source, A value) {
-      return root.modify(source, c -> rest.set(c, value));
+      return setAt(source, value);
     }
 
     @Override
     public S modify(S source, UnaryOperator<A> f) {
-      return root.modify(source, c -> rest.modify(c, f));
+      return modifyAt(source, f);
     }
 
     @Override
     public Binding<S> of(A value) {
-      return root.bind(c -> rest.set(c, value));
+      return bindValue(value);
     }
 
     @Override
     public Binding<S> modified(UnaryOperator<A> f) {
-      return root.bind(c -> rest.modify(c, f));
+      return bindFunction(f);
     }
 
     @Override
     public <B extends @Nullable Object> Lens<S, B> then(Lens<A, B> next) {
-      return new RootedLens<>(root, rest.then(next));
+      return tail == null ? lens((Chain<S, A>) chain, next) : new RootedLens<>(chain, tail.then(next));
     }
 
     @Override
     public <B extends @Nullable Object> Affine<S, B> then(Affine<A, B> next) {
-      return new RootedAffine<>(root, rest.then(next));
+      return tail == null ? affine((Chain<S, A>) chain, next) : new RootedAffine<>(chain, tail.then(next));
     }
 
     @Override
     public <B extends @Nullable Object> Traversal<S, B> then(Traversal<A, B> next) {
-      return new RootedTraversal<>(root, rest.then(next));
+      return tail == null
+          ? traversal((Chain<S, A>) chain, next)
+          : new RootedTraversal<>(chain, tail.then(next));
     }
 
     @Override
     public Traversal<?, ?> narrowed() {
-      return new RootedAffine<>(root, rest.then(Rooted.<A, Object>present()));
+      return tail == null
+          ? new RootedAffine<>(chain.nonNull(), null)
+          : new RootedAffine<>(chain, tail.then(Rooted.<A, Object>present()));
     }
   }
 
-  static final class RootedAffine<S, D, C extends @Nullable Object, A extends @Nullable Object>
-      implements Affine<S, A>, Narrowing {
-    private final ComponentLens<S, D, C> root;
-    private final Affine<C, A> rest;
+  @SuppressWarnings({"unchecked", "NullAway"})
+  static final class RootedAffine<S, C extends @Nullable Object, A extends @Nullable Object>
+      extends Base<S, C, A, Affine<C, A>> implements Affine<S, A> {
 
-    RootedAffine(ComponentLens<S, D, C> root, Affine<C, A> rest) {
-      this.root = root;
-      this.rest = rest;
+    RootedAffine(Chain<S, C> chain, @Nullable Affine<C, A> tail) {
+      super(chain, tail);
     }
 
     @Override
     public Optional<A> find(S source) {
-      return rest.find(root.get(source));
+      return findAt(source);
     }
 
     @Override
     public S set(S source, A value) {
-      return root.modify(source, c -> rest.set(c, value));
+      return setAt(source, value);
     }
 
     @Override
     public S modify(S source, UnaryOperator<A> f) {
-      return root.modify(source, c -> rest.modify(c, f));
-    }
-
-    @Override
-    public Binding<S> of(A value) {
-      return root.bind(c -> rest.set(c, value));
-    }
-
-    @Override
-    public Binding<S> modified(UnaryOperator<A> f) {
-      return root.bind(c -> rest.modify(c, f));
-    }
-
-    @Override
-    public <B extends @Nullable Object> Affine<S, B> then(Affine<A, B> next) {
-      return new RootedAffine<>(root, rest.then(next));
-    }
-
-    @Override
-    public <B extends @Nullable Object> Traversal<S, B> then(Traversal<A, B> next) {
-      return new RootedTraversal<>(root, rest.then(next));
-    }
-
-    @Override
-    public Traversal<?, ?> narrowed() {
-      return new RootedAffine<>(root, rest.then(Rooted.<A, Object>present()));
-    }
-  }
-
-  static final class RootedTraversal<S, D, C extends @Nullable Object, A extends @Nullable Object>
-      implements Traversal<S, A>, Narrowing {
-    private final ComponentLens<S, D, C> root;
-    private final Traversal<C, A> rest;
-
-    RootedTraversal(ComponentLens<S, D, C> root, Traversal<C, A> rest) {
-      this.root = root;
-      this.rest = rest;
-    }
-
-    @Override
-    public S modify(S source, UnaryOperator<A> f) {
-      return root.modify(source, c -> rest.modify(c, f));
+      return modifyAt(source, f);
     }
 
     @Override
     public void forEach(S source, Consumer<? super A> action) {
-      rest.forEach(root.get(source), action);
+      findAt(source).ifPresent(action);
     }
 
     @Override
     public Binding<S> of(A value) {
-      return root.bind(c -> rest.set(c, value));
+      return bindValue(value);
     }
 
     @Override
     public Binding<S> modified(UnaryOperator<A> f) {
-      return root.bind(c -> rest.modify(c, f));
+      return bindFunction(f);
+    }
+
+    @Override
+    public <B extends @Nullable Object> Affine<S, B> then(Affine<A, B> next) {
+      return tail == null ? affine((Chain<S, A>) chain, next) : new RootedAffine<>(chain, tail.then(next));
     }
 
     @Override
     public <B extends @Nullable Object> Traversal<S, B> then(Traversal<A, B> next) {
-      return new RootedTraversal<>(root, rest.then(next));
+      return tail == null
+          ? traversal((Chain<S, A>) chain, next)
+          : new RootedTraversal<>(chain, tail.then(next));
     }
 
     @Override
     public Traversal<?, ?> narrowed() {
-      return new RootedTraversal<>(root, rest.then(Rooted.<A, Object>present()));
+      return tail == null
+          ? new RootedAffine<>(chain.nonNull(), null)
+          : new RootedAffine<>(chain, tail.then(Rooted.<A, Object>present()));
+    }
+  }
+
+  @SuppressWarnings({"unchecked", "NullAway"})
+  static final class RootedTraversal<S, C extends @Nullable Object, A extends @Nullable Object>
+      extends Base<S, C, A, Traversal<C, A>> implements Traversal<S, A> {
+
+    RootedTraversal(Chain<S, C> chain, @Nullable Traversal<C, A> tail) {
+      super(chain, tail);
+    }
+
+    @Override
+    public S modify(S source, UnaryOperator<A> f) {
+      return modifyAt(source, f);
+    }
+
+    @Override
+    public void forEach(S source, Consumer<? super A> action) {
+      visit(source, action);
+    }
+
+    @Override
+    public Binding<S> of(A value) {
+      return bindValue(value);
+    }
+
+    @Override
+    public Binding<S> modified(UnaryOperator<A> f) {
+      return bindFunction(f);
+    }
+
+    @Override
+    public <B extends @Nullable Object> Traversal<S, B> then(Traversal<A, B> next) {
+      return tail == null
+          ? traversal((Chain<S, A>) chain, next)
+          : new RootedTraversal<>(chain, tail.then(next));
+    }
+
+    @Override
+    public Traversal<?, ?> narrowed() {
+      return tail == null
+          ? new RootedTraversal<>(chain.nonNull(), null)
+          : new RootedTraversal<>(chain, tail.then(Rooted.<A, Object>present()));
     }
   }
 }

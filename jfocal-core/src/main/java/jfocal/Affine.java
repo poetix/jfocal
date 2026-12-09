@@ -55,9 +55,24 @@ public interface Affine<S, A extends @Nullable Object> extends Traversal<S, A> {
   /** Composes this optic with {@code next}; the result is affine. */
   default <B extends @Nullable Object> Affine<S, B> then(Affine<A, B> next) {
     Affine<S, A> outer = this;
-    return Affine.from(
-        s -> outer.find(s).flatMap(next::find),
-        (s, b) -> outer.modify(s, a -> next.set(a, b)));
+    // Not Affine.from: its set is skipped where find is empty, which includes a present but null
+    // focus of next. Here set and modify go through outer.modify, which skips only absent foci.
+    return new Affine<>() {
+      @Override
+      public Optional<B> find(S source) {
+        return outer.find(source).flatMap(next::find);
+      }
+
+      @Override
+      public S set(S source, B value) {
+        return outer.modify(source, a -> next.set(a, value));
+      }
+
+      @Override
+      public S modify(S source, UnaryOperator<B> f) {
+        return outer.modify(source, a -> next.modify(a, f));
+      }
+    };
   }
 
   /** Builds an affine optic from a partial getter and a setter. */

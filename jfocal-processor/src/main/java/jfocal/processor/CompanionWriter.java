@@ -182,7 +182,7 @@ final class CompanionWriter {
   // ---------------------------------------------------------------- bindings
 
   /**
-   * Whether this companion has a draft, letting {@code with} combine component bindings into one
+   * Whether this companion has a draft, letting {@code update} apply component bindings with one
    * constructor call. Generic records do not: their draft's class literal would be a raw type.
    */
   private boolean drafted() {
@@ -224,7 +224,7 @@ final class CompanionWriter {
         .append("    return jfocal.Updater.");
     if (drafted()) {
       out.append("drafted(").append(source).append(", ").append(draft).append(".class, ")
-          .append(draft).append("::new, ").append(draft).append("::build);\n");
+          .append(draft).append("::new);\n");
     } else {
       out.append("of(").append(source).append(");\n");
     }
@@ -259,17 +259,19 @@ final class CompanionWriter {
     String s = local("source");
     out.append('\n')
         .append("  /** Mutable copy of the components, for {@link #update}. */\n")
-        .append("  private static final class Draft {\n");
+        .append("  private static final class Draft extends jfocal.Draft<").append(self).append("> {\n");
     for (Model.Component c : components) {
       out.append("    ").append(fieldType(c)).append(' ').append(c.name()).append(";\n");
     }
     out.append('\n')
-        .append("    Draft(").append(self).append(' ').append(s).append(") {\n");
+        .append("    Draft(").append(self).append(' ').append(s).append(") {\n")
+        .append("      super(").append(components.size()).append(");\n");
     for (Model.Component c : components) {
       out.append("      this.").append(c.name()).append(" = ").append(s).append('.').append(c.name()).append("();\n");
     }
     out.append("    }\n\n")
-        .append("    ").append(self).append(" build() {\n")
+        .append("    @java.lang.Override\n")
+        .append("    protected ").append(self).append(" construct() {\n")
         .append("      return ")
         .append(construct(self, components.stream().map(c -> "this." + c.name()).collect(Collectors.joining(", "))))
         .append(";\n")
@@ -304,7 +306,8 @@ final class CompanionWriter {
         .append("    private Raw() {}\n");
     switch (model) {
       case Model.Product p -> {
-        for (Model.Component c : p.components()) {
+        for (int index = 0; index < p.components().size(); index++) {
+          Model.Component c = p.components().get(index);
           String focus = printer.focus(c.type(), c.nullable());
           String args =
               p.components().stream()
@@ -317,6 +320,8 @@ final class CompanionWriter {
                       + "          s$ -> s$." + c.name() + "(),\n"
                       + "          (s$, v$) -> " + construct(self, args) + ",\n"
                       + "          " + draft + ".class,\n"
+                      + "          " + draft + "::new,\n"
+                      + "          " + index + ",\n"
                       + "          d$ -> d$." + c.name() + ",\n"
                       + "          (d$, v$) -> d$." + c.name() + " = v$)"
                   : "jfocal.Lens.<" + self + ", " + focus + ">from(\n"

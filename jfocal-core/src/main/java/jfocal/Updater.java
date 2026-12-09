@@ -44,16 +44,15 @@ public final class Updater<S> {
   }
 
   /**
-   * An updater that combines component bindings for {@code draftType} into one constructor call.
-   * Generated companions call this.
+   * An updater that applies component bindings through a draft of {@code source}, building the
+   * record once. Generated companions call this.
    *
-   * @param draftType the companion's draft class: one mutable field per record component
-   * @param open makes a draft holding a record's components
-   * @param close builds a record from a draft, with the canonical constructor
+   * @param draftType the companion's draft class
+   * @param open makes a draft from a record
    */
-  public static <S, D> Updater<S> drafted(
-      S source, Class<D> draftType, Function<S, D> open, Function<D, S> close) {
-    return new Updater<>(source, (s, bindings) -> drafted(s, draftType, open, close, bindings));
+  public static <S, D extends Draft<S>> Updater<S> drafted(
+      S source, Class<D> draftType, Function<S, D> open) {
+    return new Updater<>(source, (s, bindings) -> drafted(s, draftType, open, bindings));
   }
 
   /** Returns a copy of the source with {@code bindings} applied, left to right. */
@@ -70,24 +69,24 @@ public final class Updater<S> {
     return current;
   }
 
-  private static <S, D> S drafted(
-      S source, Class<D> draftType, Function<S, D> open, Function<D, S> close, Binding<S>[] bindings) {
+  private static <S, D extends Draft<S>> S drafted(
+      S source, Class<D> draftType, Function<S, D> open, Binding<S>[] bindings) {
     S current = source;
     @Nullable D draft = null;
     for (Binding<S> b : bindings) {
-      if (b instanceof Binding.Component<S, ?, ?> c && c.draftType == draftType) {
+      if (b instanceof Binding.Component<S, ?> c && c.draftType() == draftType) {
         if (draft == null) {
           draft = open.apply(current);
         }
         c.writeTo(draft);
       } else {
         if (draft != null) {
-          current = close.apply(draft);
+          current = draft.build();
           draft = null;
         }
         current = b.applyTo(current);
       }
     }
-    return draft == null ? current : close.apply(draft);
+    return draft == null ? current : draft.build();
   }
 }

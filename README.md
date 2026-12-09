@@ -240,12 +240,20 @@ Person updated = Person_.update(person).with(
     Person_.address().city().name().of("Lyon"));
 ```
 
-Every generated path starts at one of the record's components, and the optic remembers which.
-So a binding made from it, however deep, means "update the `address` component with this
-function". `update` copies the component values into a private draft (one mutable field per
-component), applies each binding to its field in order, and calls the canonical constructor
-**once**. The update above builds one `Person`, plus the `Address` and `City` records the
-`"Lyon"` binding changes.
+Every generated path starts with a chain of component lenses, such as `address → city → name`,
+and the optic remembers the chain. A binding made from it means "update the end of this chain".
+`update` copies the record's components into a private draft (one mutable field per component).
+Each binding walks its chain down through the drafts, opening a nested draft for each record it
+passes through, and updates the field at the end. Bindings that share a prefix share the drafts.
+At the end, the drafts are built innermost first, each with one constructor call. The update
+above builds one `Person`, one `Address` and one `City`, and records it doesn't touch are reused
+as they are.
+
+The chain continues through `nonNull()`. If the value there is null, the binding does nothing and
+opens no drafts. The chain ends at the first step that isn't a component lens, such as a prism,
+`each()` or `at(...)`. The rest of the path is applied to the value at the end of the chain. A
+binding that needs a whole record, such as `Person_.address().modified(f)` after deep changes to
+the address, builds that record's draft first, so it sees those changes.
 
 The exception is a binding from an optic that doesn't start at a component, such as a
 hand-written `Lens.from(...)` over the whole record. That binding needs a real record, so

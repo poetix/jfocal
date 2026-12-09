@@ -1,7 +1,5 @@
 package jfocal;
 
-import java.util.function.BiConsumer;
-import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
@@ -38,42 +36,33 @@ public sealed interface Binding<S> permits Binding.Modify, Binding.Component {
   }
 
   /**
-   * A binding to one record component: a function from the component's old value to its new one.
-   * Made by a {@link ComponentLens} or by any optic composed from one, so a deep path's binding
-   * updates the component it starts at. An {@link Updater} applies it to the record's draft,
+   * A binding that updates the value at the end of a chain of record components, such as {@code
+   * address → city → name}. Made by a {@link ComponentLens} or by any optic composed from one. An
+   * {@link Updater} applies it to the root record's draft, opening nested drafts along the chain,
    * where earlier bindings are visible to it.
    *
-   * @param <D> the draft type of the record's companion
-   * @param <A> the component type
+   * @param <C> the type at the end of the chain
    */
-  final class Component<S, D, A extends @Nullable Object> implements Binding<S> {
-    private final Lens<S, A> lens;
-    final Class<D> draftType;
-    private final Function<D, A> take;
-    private final BiConsumer<D, A> put;
-    private final UnaryOperator<A> update;
+  final class Component<S, C extends @Nullable Object> implements Binding<S> {
+    private final Chain<S, C> chain;
+    private final UnaryOperator<C> update;
 
-    Component(
-        Lens<S, A> lens,
-        Class<D> draftType,
-        Function<D, A> take,
-        BiConsumer<D, A> put,
-        UnaryOperator<A> update) {
-      this.lens = lens;
-      this.draftType = draftType;
-      this.take = take;
-      this.put = put;
+    Component(Chain<S, C> chain, UnaryOperator<C> update) {
+      this.chain = chain;
       this.update = update;
     }
 
     @Override
     public S applyTo(S source) {
-      return lens.modify(source, update);
+      return chain.modify(source, update);
     }
 
-    void writeTo(Object draft) {
-      D d = draftType.cast(draft);
-      put.accept(d, update.apply(take.apply(d)));
+    Class<?> draftType() {
+      return chain.draftType();
+    }
+
+    void writeTo(Draft<?> draft) {
+      chain.write(draft, update);
     }
   }
 }

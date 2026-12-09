@@ -7,29 +7,36 @@ import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A lens to one component of a record, which also knows how to write that component into the
- * record's draft. Its {@link #of} and {@link #modified} make a {@link Binding.Component}, which
- * an {@link Updater} applies to the record's draft. Optics composed from it with {@code then} keep
- * this lens as their root, so bindings made from them do the same, however deep they reach.
+ * A lens to one component of a record that has a generated {@link Draft}. Besides reading and
+ * copying the record, it can read and write the component in the draft, and open a nested draft
+ * for it.
+ *
+ * <p>Its {@link #of} and {@link #modified} make a {@link Binding.Component}. Optics composed from
+ * it with {@code then} remember the chain of component lenses they start with, so bindings made
+ * from them update the root record's draft, opening nested drafts on the way. See {@link Updater}.
  *
  * <p>Generated companions build these; there is little reason to make one by hand.
  *
  * @param <S> the record type
- * @param <D> the draft type of the record's companion
+ * @param <D> the record's draft type
  * @param <A> the component type
  */
-public final class ComponentLens<S, D, A extends @Nullable Object>
+public final class ComponentLens<S, D extends Draft<S>, A extends @Nullable Object>
     implements Lens<S, A>, Rooted.Narrowing {
   private final Function<S, A> get;
   private final BiFunction<S, A, S> set;
   private final Class<D> draftType;
+  private final Function<S, D> open;
+  private final int index;
   private final Function<D, A> take;
   private final BiConsumer<D, A> put;
 
   /**
    * @param get reads the component
    * @param set copies the record with the component replaced
-   * @param draftType the companion's draft class
+   * @param draftType the record's draft class
+   * @param open makes a draft from a record
+   * @param index the component's position in the canonical constructor
    * @param take reads the component from a draft
    * @param put writes the component into a draft
    */
@@ -37,11 +44,15 @@ public final class ComponentLens<S, D, A extends @Nullable Object>
       Function<S, A> get,
       BiFunction<S, A, S> set,
       Class<D> draftType,
+      Function<S, D> open,
+      int index,
       Function<D, A> take,
       BiConsumer<D, A> put) {
     this.get = get;
     this.set = set;
     this.draftType = draftType;
+    this.open = open;
+    this.index = index;
     this.take = take;
     this.put = put;
   }
@@ -58,39 +69,99 @@ public final class ComponentLens<S, D, A extends @Nullable Object>
 
   @Override
   public Binding<S> of(A value) {
-    return bind(_ -> value);
+    return Chain.of(this).bind(_ -> value);
   }
 
   @Override
   public Binding<S> modified(UnaryOperator<A> f) {
-    return bind(f);
+    return Chain.of(this).bind(f);
   }
 
-  /** A binding that updates this component with {@code update}. */
-  Binding<S> bind(UnaryOperator<A> update) {
-    return new Binding.Component<>(this, draftType, take, put, update);
-  }
-
-  /** Composes, remembering this component as the root; see {@link Binding.Component}. */
+  /** Composes, remembering the component chain; see {@link Updater}. */
   @Override
   public <B extends @Nullable Object> Lens<S, B> then(Lens<A, B> next) {
-    return new Rooted.RootedLens<>(this, next);
+    return Rooted.lens(Chain.of(this), next);
   }
 
-  /** Composes, remembering this component as the root; see {@link Binding.Component}. */
+  /** Composes, remembering the component chain; see {@link Updater}. */
   @Override
   public <B extends @Nullable Object> Affine<S, B> then(Affine<A, B> next) {
-    return new Rooted.RootedAffine<>(this, next);
+    return Rooted.affine(Chain.of(this), next);
   }
 
-  /** Composes, remembering this component as the root; see {@link Binding.Component}. */
+  /** Composes, remembering the component chain; see {@link Updater}. */
   @Override
   public <B extends @Nullable Object> Traversal<S, B> then(Traversal<A, B> next) {
-    return new Rooted.RootedTraversal<>(this, next);
+    return Rooted.traversal(Chain.of(this), next);
   }
 
   @Override
   public Traversal<?, ?> narrowed() {
-    return new Rooted.RootedAffine<>(this, Rooted.<A, Object>present());
+    return Rooted.affine(Chain.of(this).nonNull(), null);
+  }
+
+  // ------------------------------------------------------------ untyped access for Chain
+
+  Class<D> draftType() {
+    return draftType;
+  }
+
+  @SuppressWarnings({"unchecked", "NullAway"})
+  @Nullable Object getUntyped(@Nullable Object source) {
+    return get.apply((S) source);
+  }
+
+  @SuppressWarnings({"unchecked", "NullAway"})
+  Object setUntyped(@Nullable Object source, @Nullable Object value) {
+    return set.apply((S) source, (A) value);
+  }
+
+  /** The nested draft open for this component in {@code parent}, if any. */
+  @Nullable Draft<?> child(Draft<?> parent) {
+    return draftType.cast(parent).child(index);
+  }
+
+  /** This component's value in {@code parent}, which has no nested draft open for it. */
+  @Nullable Object takeUntyped(Draft<?> parent) {
+    return take.apply(draftType.cast(parent));
+  }
+
+  /**
+   * Returns the nested draft for this component in {@code parent}, opening it with {@code next}'s
+   * record type if needed; {@code null} if the component is null, so there is nothing below it to
+   * update (only possible after {@code nonNull()}, which guards the link).
+   */
+  @SuppressWarnings({"unchecked", "NullAway"})
+  @Nullable Draft<?> descend(Draft<?> parent, ComponentLens<?, ?, ?> next) {
+    D d = draftType.cast(parent);
+    Draft<?> child = d.child(index);
+    if (child != null) {
+      return child;
+    }
+    A value = take.apply(d);
+    if (value == null) {
+      return null;
+    }
+    Draft<A> opened = ((ComponentLens<A, ?, ?>) next).openDraft(value);
+    d.adopt(index, opened, () -> put.accept(d, opened.build()));
+    return opened;
+  }
+
+  /** Applies {@code f} to this component in {@code parent}. */
+  @SuppressWarnings({"unchecked", "NullAway"})
+  void update(Draft<?> parent, UnaryOperator<?> f, boolean guarded) {
+    D d = draftType.cast(parent);
+    d.settle(index);
+    A value = take.apply(d);
+    if (guarded && value == null) {
+      return;
+    }
+    A updated = ((UnaryOperator<A>) f).apply(value);
+    d.discard(index);
+    put.accept(d, updated);
+  }
+
+  private D openDraft(S source) {
+    return open.apply(source);
   }
 }
