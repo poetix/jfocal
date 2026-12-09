@@ -34,7 +34,7 @@ generated code included, and any finding fails the build.
 Modules:
 
 | Module | Contents |
-|---|---|
+| --- | --- |
 | `jfocal-core` | `Traversal`, `Affine`, `Lens`, `Prism`, `Optics`, `Binding`, `Updater`, `@Focus`, and the path classes in `jfocal.path`. JPMS module `jfocal`. |
 | `jfocal-processor` | The annotation processor. Depends only on `java.compiler` and JSpecify. |
 | `jfocal-tests` | A sample domain run through the processor and NullAway; law, behaviour and compile tests. |
@@ -50,10 +50,126 @@ Traversal<S, A>        zero or more foci           modify, forEach, set, toList,
       └ Prism<S, A>    one case of a sum type      match, build
 ```
 
-`then` composes two optics, and the result is the weaker of the two kinds. Overloads pick the kind
-at compile time: lens·lens gives a `Lens`, prism·prism gives a `Prism`, lens·prism gives an
-`Affine`, and anything·traversal gives a `Traversal`. Factories are `Lens.from(get, set)`,
-`Prism.from(match, build)` and so on. `of(value)` makes a `Binding`.
+An optic picks out some part of a value, its *focus*, so the part can be read or replaced
+without rebuilding the rest of the value by hand. Records are immutable, so "replace" always means
+"return a copy with that part changed".
+
+The four kinds differ only in how many foci there can be. A `Lens` always has exactly one: every
+`Person` has a name. A `Prism` targets one case of a sealed type: a `Shape` might be a `Circle`.
+A `Traversal` can have any number: a company's staff. An `Affine` sits between a lens and a
+traversal (see the next section).
+
+`then` composes two optics, and the result is the weaker of the two kinds:
+
+| `a.then(b)` | b: `Lens` | b: `Prism` | b: `Affine` | b: `Traversal` |
+| --- | --- | --- | --- | --- |
+| **a: `Lens`** | `Lens` | `Affine` | `Affine` | `Traversal` |
+| **a: `Prism`** | `Affine` | `Prism` | `Affine` | `Traversal` |
+| **a: `Affine`** | `Affine` | `Affine` | `Affine` | `Traversal` |
+| **a: `Traversal`** | `Traversal` | `Traversal` | `Traversal` | `Traversal` |
+
+Overloads pick the result kind at compile time. Generated paths follow the same table, so you
+rarely call `then` yourself. Factories are `Lens.from(get, set)`, `Prism.from(match, build)` and so
+on. `of(value)` makes a `Binding`.
+
+### What "affine" means
+
+An `Affine<S, A>` focuses on **at most one** `A` inside an `S`: sometimes one, sometimes none.
+It's what you get from any path that might not lead anywhere:
+
+```java
+Affine<Person, String> billingStreet = Person_.billing().nonNull().street(); // billing may be null
+Affine<Person, String> secondStreet  = Person_.previous().at(1).street();    // list may be shorter
+Affine<Company, String> hqStreet     = Company_.sites().at("hq").street();   // key may be missing
+Affine<Shape, Double> radius         = Shape_.circle().radius();             // shape may not be a circle
+```
+
+You read it with `find`, which returns a `java.util.Optional`, or check it with `matches`.
+Writing through it with `set` or `modify` changes the focus if there is one and otherwise
+returns the source unchanged:
+
+```java
+billingStreet.find(bob);                 // Optional[1 High St]
+billingStreet.find(alice);               // Optional.empty: Alice has no billing address
+billingStreet.set(alice, "3 Low Rd");    // alice, unchanged: no Address is invented
+Person_.billing().set(alice, address);   // to create one, set it where it may be null
+```
+
+That last point is how an affine optic differs from the two kinds it generalises:
+
+- Unlike a **lens**, it can't promise a focus is there, so `get` is replaced by `find`.
+- Unlike a **prism**, it can't build the whole from the part. `Shape_.circle().build(circle)`
+  makes a `Shape`, but no street can make a `Person`.
+
+The name comes from the optics literature. Haskell's `optics` library calls these *affine
+traversals*, and in type theory "affine" means "used at most once". Scala's Monocle calls them
+`Optional`. jfocal avoids that name because it would clash with `java.util.Optional`.
+
+## Traversals
+
+A `Traversal<S, A>` focuses on every `A` inside an `S`, wherever they are. `each()` on a `List`,
+`Set` or `Map` component starts one, and navigation continues from it as normal. Every step after
+that stays a traversal.
+
+Reading:
+
+```java
+List<String> names = Company_.staff().each().name().toList(acme);              // [Alice, Bob]
+int totalAge = Company_.staff().each().age().stream(acme).mapToInt(Integer::intValue).sum();
+List<String> siteCities = Company_.sites().each().city().name().toList(acme);  // map values
+Company_.staff().each().nickname().nonNull().forEach(acme, seen::add);         // nulls skipped
+```
+
+Writing changes every focus in one pass and returns one new value. Everything off the path is
+shared with the original:
+
+```java
+Company older     = Company_.staff().each().age().modify(acme, age -> age + 1);
+Company relocated = Company_.staff().each().address().city().set(acme, london);
+```
+
+Paths can go as deep as the data does. Here every postcode of every previous address of every
+employee is upper-cased, and the null ones are left alone:
+
+```java
+Company tidy = Company_.staff().each().previous().each().postcode().nonNull()
+    .modify(acme, String::toUpperCase);
+```
+
+Through a sealed type, a prism step filters the foci and a shared component reaches all of them:
+
+```java
+Drawing bigger = Drawing_.layers().each().circle().radius().modify(drawing, r -> r * 2); // circles only
+Drawing mono   = Drawing_.layers().each().colour().set(drawing, "black");                // every shape
+```
+
+A traversal can also be a binding, mixed in with component bindings in an `update`:
+
+```java
+Company updated = Company_.update(acme).with(
+    Company_.name("Acme Ltd"),
+    Company_.staff().each().address().city().country().of("GB"));
+```
+
+A traversal you write yourself composes the same way. It needs two functions: one to rebuild the
+source with a function applied to each focus, and one to visit the foci:
+
+```java
+Traversal<City, String> bothNames = Traversal.from(
+    (city, f) -> new City(f.apply(city.name()), f.apply(city.country())),
+    (city, action) -> { action.accept(city.name()); action.accept(city.country()); });
+
+Company shouting = Company_.staff().each().address().city().then(bothNames)
+    .modify(acme, String::toUpperCase);
+```
+
+`modify` must follow two laws. With the identity function it leaves the source unchanged. Two
+`modify` calls in a row equal one call with the two functions combined. The built-in traversals
+over lists and maps obey both. Set traversals obey them only for functions that never map two
+elements to the same value, because the copy would lose one of them.
+
+The examples in this README run as tests in
+[`ReadmeExamplesTest`](jfocal-tests/src/test/java/jfocal/tests/ReadmeExamplesTest.java).
 
 ## Companions
 
