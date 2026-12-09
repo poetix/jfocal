@@ -1,6 +1,7 @@
 package jfocal;
 
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
@@ -36,7 +37,9 @@ public sealed interface Binding<S> permits Binding.Modify, Binding.Component {
   }
 
   /**
-   * A binding to one record component: it can write its value into the record's draft.
+   * A binding to one record component: a function from the component's old value to its new one.
+   * Inside a run of component bindings it reads and writes the record's draft, so earlier
+   * bindings in the run are visible to it.
    *
    * @param <D> the draft type of the record's companion
    * @param <A> the component type
@@ -44,28 +47,31 @@ public sealed interface Binding<S> permits Binding.Modify, Binding.Component {
   final class Component<S, D, A extends @Nullable Object> implements Binding<S> {
     private final Lens<S, A> lens;
     final Class<D> draftType;
+    private final Function<D, A> take;
     private final BiConsumer<D, A> put;
-    private final A value;
+    private final UnaryOperator<A> update;
 
-    Component(Lens<S, A> lens, Class<D> draftType, BiConsumer<D, A> put, A value) {
+    Component(
+        Lens<S, A> lens,
+        Class<D> draftType,
+        Function<D, A> take,
+        BiConsumer<D, A> put,
+        UnaryOperator<A> update) {
       this.lens = lens;
       this.draftType = draftType;
+      this.take = take;
       this.put = put;
-      this.value = value;
-    }
-
-    /** The bound value. */
-    public A value() {
-      return value;
+      this.update = update;
     }
 
     @Override
     public S applyTo(S source) {
-      return lens.set(source, value);
+      return lens.modify(source, update);
     }
 
     void writeTo(Object draft) {
-      put.accept(draftType.cast(draft), value);
+      D d = draftType.cast(draft);
+      put.accept(d, update.apply(take.apply(d)));
     }
   }
 }

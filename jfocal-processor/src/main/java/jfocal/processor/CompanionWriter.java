@@ -317,6 +317,7 @@ final class CompanionWriter {
                       + "          s$ -> s$." + c.name() + "(),\n"
                       + "          (s$, v$) -> " + construct(self, args) + ",\n"
                       + "          " + draft + ".class,\n"
+                      + "          d$ -> d$." + c.name() + ",\n"
                       + "          (d$, v$) -> d$." + c.name() + " = v$)"
                   : "jfocal.Lens.<" + self + ", " + focus + ">from(\n"
                       + "          s$ -> s$." + c.name() + "(),\n"

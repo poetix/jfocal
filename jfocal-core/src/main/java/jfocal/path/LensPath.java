@@ -1,5 +1,6 @@
 package jfocal.path;
 
+import java.util.function.UnaryOperator;
 import jfocal.Binding;
 import jfocal.Lens;
 import org.jspecify.annotations.Nullable;
@@ -33,5 +34,11 @@ public abstract class LensPath<S, A extends @Nullable Object> implements Lens<S,
   @Override
   public final Binding<S> of(A value) {
     return optic.of(value);
+  }
+
+  /** Delegates, so a path over a component lens still makes component bindings. */
+  @Override
+  public final Binding<S> modified(UnaryOperator<A> f) {
+    return optic.modified(f);
   }
 }

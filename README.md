@@ -240,8 +240,8 @@ Person updated = Person_.update(person).with(
     Person_.address().city().name().of("Lyon"));
 ```
 
-A binding made from one of the record's own component lenses carries its place in the canonical
-constructor. `update` collects each run of such bindings into a private draft (one mutable field
+A binding made from one of the record's own component lenses, with `of` or `modified`, carries
+its place in the canonical constructor. `update` collects each run of such bindings into a private draft (one mutable field
 per component) and builds the record with **one constructor call**. Any other binding, such as
 `Person_.address().city().of(c)`, flushes the draft and applies as an ordinary update. The result
 is the same as applying the bindings one at a time, provided the constructor does not normalise

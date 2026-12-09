@@ -36,4 +36,10 @@ public abstract class TraversalPath<S, A extends @Nullable Object> implements Tr
   public final Binding<S> of(A value) {
     return optic.of(value);
   }
+
+  /** Delegates, so a path over a component lens still makes component bindings. */
+  @Override
+  public final Binding<S> modified(UnaryOperator<A> f) {
+    return optic.modified(f);
+  }
 }

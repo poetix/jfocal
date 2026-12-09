@@ -251,6 +251,21 @@ class GeneratedOpticsTest {
   }
 
   @Test
+  void modifiedComponentBindingsJoinTheRun() {
+    Counted start = new Counted("a", 1, LONDON);
+    Counted.CONSTRUCTED.set(0);
+    Counted updated =
+        Counted_.update(start)
+            .with(
+                Counted_.b(10),
+                Counted_.b().modified(b -> b + 1), // sees the 10 written earlier in the run
+                Counted_.a().modified(String::toUpperCase),
+                Counted_.c().modified(c -> PARIS)); // via a path over the component lens
+    assertThat(Counted.CONSTRUCTED.get()).isEqualTo(1);
+    assertThat(updated).isEqualTo(new Counted("A", 11, PARIS));
+  }
+
+  @Test
   void sharedComponentBindings() {
     Shape s = Shape_.update(new Circle("red", 1)).with(Shape_.colour("blue"));
     assertThat(s).isEqualTo(new Circle("blue", 1));
