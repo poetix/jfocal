@@ -47,11 +47,29 @@ public sealed interface Binding<S> permits Binding.Modify, Binding.Component {
     private final Chain<S, C> chain;
     private final UnaryOperator<C> update;
     private final boolean constant;
+    private final @Nullable Object value;
 
-    Component(Chain<S, C> chain, UnaryOperator<C> update, boolean constant) {
+    // the chain's route, copied here so a write touches only this object and the draft
+    private final Class<?> recordType;
+    private final boolean guarded;
+    private final int[] indices;
+    private final RecordShape<?>[] shapes;
+
+    /**
+     * @param constant whether {@code update} ignores the old value and returns {@code value}; a
+     *     draft open for the component is then dropped rather than built
+     */
+    Component(
+        Chain<S, C> chain, UnaryOperator<C> update, boolean constant, @Nullable Object value) {
       this.chain = chain;
       this.update = update;
       this.constant = constant;
+      this.value = value;
+      this.recordType = chain.recordType();
+      this.guarded = chain.guarded();
+      Chain.Route route = chain.route();
+      this.indices = route.indices();
+      this.shapes = route.shapes();
     }
 
     @Override
@@ -59,12 +77,26 @@ public sealed interface Binding<S> permits Binding.Modify, Binding.Component {
       return chain.modify(source, update);
     }
 
-    Class<?> draftType() {
-      return chain.draftType();
+    Class<?> recordType() {
+      return recordType;
     }
 
-    void writeTo(Draft<?> draft) {
-      chain.write(draft, update, constant);
+    /**
+     * Applies the binding to {@code draft}, opening nested drafts down the chain. Guards are
+     * checked first, without opening drafts, so a binding stopped by a guard copies nothing.
+     */
+    @SuppressWarnings({"unchecked", "NullAway"})
+    void writeTo(Draft draft) {
+      if (guarded && !chain.reaches(draft)) {
+        return;
+      }
+      Draft d = draft;
+      int last = indices.length - 1;
+      for (int i = 0; i < last; i++) {
+        d = d.descend(indices[i], shapes[i]);
+      }
+      int k = indices[last];
+      d.put(k, constant ? value : update.apply((C) d.settled(k)));
     }
   }
 }

@@ -3,70 +3,67 @@ package jfocal;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Base class for the drafts in generated companions: a mutable copy of one record's components,
- * used by {@link Updater} to apply many bindings with one constructor call.
+ * A record being updated: its components in an array, as {@link RecordShape} read them.
  *
  * <p>A component that is itself a drafted record can hold a nested draft, opened when a binding
- * reaches through it. Nested drafts are built, innermost first, when the draft that holds them is
- * built or when a binding needs the component's value.
- *
- * @param <S> the record type
+ * reaches through it. The nested draft sits in the component's slot of the array until it is
+ * built, innermost first, when the draft that holds it is built or when a binding needs the
+ * component's value. No component value can be a {@code Draft}: the class is not visible outside
+ * this package and its instances never leave it.
  */
-public abstract class Draft<S> {
-  private final int components;
+final class Draft {
+  private final RecordShape<?> shape;
+  private final @Nullable Object[] values;
+  private boolean nested;
 
-  /** Nested drafts by component index; allocated when the first is opened. */
-  private @Nullable Draft<?> @Nullable [] children;
-
-  /** For a nested draft: the component lens that writes it back into its parent. */
-  private @Nullable ComponentLens<?, ?, ?> slot;
-
-  /** @param components the number of record components */
-  protected Draft(int components) {
-    this.components = components;
+  Draft(RecordShape<?> shape, @Nullable Object[] values) {
+    this.shape = shape;
+    this.values = values;
   }
 
-  /** Builds the record: settles nested drafts, then calls the canonical constructor. */
-  public final S build() {
-    if (children != null) {
-      for (int i = 0; i < components; i++) {
-        settle(i);
+  /** Builds the record: builds nested drafts into their slots, then calls the constructor. */
+  Object build() {
+    if (nested) {
+      for (int i = 0; i < values.length; i++) {
+        if (values[i] instanceof Draft child) {
+          values[i] = child.build();
+        }
       }
     }
-    return construct();
+    return shape.build(values);
   }
-
-  /** Calls the canonical constructor with the current component values. */
-  protected abstract S construct();
 
   /** The nested draft open for component {@code index}, if any. */
-  final @Nullable Draft<?> child(int index) {
-    return children == null ? null : children[index];
+  @Nullable Draft child(int index) {
+    return values[index] instanceof Draft child ? child : null;
   }
 
-  /** Records a nested draft for component {@code index}, which {@code slot} writes back. */
-  final void adopt(int index, Draft<?> child, ComponentLens<?, ?, ?> slot) {
-    if (children == null) {
-      children = new Draft<?>[components];
-    }
-    children[index] = child;
-    child.slot = slot;
+  /** Component {@code index}, which has no nested draft open. */
+  @Nullable Object value(int index) {
+    return values[index];
   }
 
-  /** Builds the nested draft for component {@code index}, if one is open, into the field. */
-  @SuppressWarnings("NullAway") // slot is set on every adopted draft
-  final void settle(int index) {
-    Draft<?> child = child(index);
-    if (child != null) {
-      children[index] = null;
-      child.slot.putUntyped(this, child.build());
+  /** The nested draft for component {@code index}, opened with {@code shape} if not open. */
+  Draft descend(int index, RecordShape<?> shape) {
+    if (values[index] instanceof Draft child) {
+      return child;
     }
+    Draft child = shape.openUntyped(values[index]);
+    values[index] = child;
+    nested = true;
+    return child;
   }
 
-  /** Drops any nested draft for component {@code index}: the field is about to be replaced. */
-  final void discard(int index) {
-    if (children != null) {
-      children[index] = null;
+  /** Component {@code index}, with any nested draft for it built first. */
+  @Nullable Object settled(int index) {
+    if (values[index] instanceof Draft child) {
+      values[index] = child.build();
     }
+    return values[index];
+  }
+
+  /** Replaces component {@code index}, dropping any nested draft for it. */
+  void put(int index, @Nullable Object value) {
+    values[index] = value;
   }
 }

@@ -189,14 +189,9 @@ final class CompanionWriter {
     return model instanceof Model.Product;
   }
 
-  /** The draft class, without type arguments: for class literals. */
-  private String draftClass() {
-    return Names.companionQualified(model.element()) + ".Draft";
-  }
-
-  /** The draft type, with the record's type arguments: for types and constructor references. */
-  private String draftType() {
-    return draftClass() + (typeArgs.isEmpty() ? "" : "<" + typeArgs + ">");
+  /** The call that returns this record's {@code jfocal.RecordShape}. */
+  private String shapeCall() {
+    return Names.companionQualified(model.element()) + ".Draft." + generic(typeArgs) + "shape()";
   }
 
   /** {@code Person_.age(42)}: the lens's {@code of}, as a one-argument overload. */
@@ -232,8 +227,7 @@ final class CompanionWriter {
         .append("> update(").append(self).append(' ').append(source).append(") {\n")
         .append("    return jfocal.Updater.");
     if (drafted()) {
-      out.append("drafted(").append(source).append(", ").append(draftClass()).append(".class, ")
-          .append(draftType()).append("::new);\n");
+      out.append("drafted(").append(source).append(", ").append(shapeCall()).append(");\n");
     } else {
       out.append("of(").append(source).append(");\n");
     }
@@ -263,30 +257,54 @@ final class CompanionWriter {
     }
   }
 
+  /**
+   * The record's {@code jfocal.RecordShape}: its components read into an array, and the canonical
+   * constructor called from one. A generic record gets a new shape for each type argument, since a
+   * static field cannot mention the type parameters; the record class identifies it either way.
+   */
   private void draftClass(StringBuilder out) {
     List<Model.Component> components = ((Model.Product) model).components();
-    String s = local("source");
-    out.append('\n')
-        .append("  /** Mutable copy of the components, for {@link #update}. */\n")
-        .append("  private static final class Draft").append(typeParams.isEmpty() ? "" : "<" + typeParams + ">")
-        .append(" extends jfocal.Draft<").append(self).append("> {\n");
-    for (Model.Component c : components) {
-      out.append("    ").append(fieldType(c)).append(' ').append(c.name()).append(";\n");
+    String type = "jfocal.RecordShape<" + self + ">";
+    String read =
+        components.stream().map(c -> "s$." + c.name() + "()").collect(Collectors.joining(", "));
+    List<String> casts = new ArrayList<>();
+    for (int i = 0; i < components.size(); i++) {
+      casts.add("(" + fieldType(components.get(i)) + ") v$[" + i + "]");
     }
+    String params = typeParams.isEmpty() ? "" : "<" + typeParams + ">";
     out.append('\n')
-        .append("    Draft(").append(self).append(' ').append(s).append(") {\n")
-        .append("      super(").append(components.size()).append(");\n");
-    for (Model.Component c : components) {
-      out.append("      this.").append(c.name()).append(" = ").append(s).append('.').append(c.name()).append("();\n");
+        .append("  /** Reads and builds the record as an array of components, for {@link #update}. */\n")
+        .append("  private static final class Draft {\n")
+        .append("    private Draft() {}\n\n")
+        .append("    private static final class Shape").append(params).append(" extends ").append(type).append(" {\n")
+        .append("      Shape() {\n")
+        .append("        super(").append(model.element().getQualifiedName()).append(".class);\n")
+        .append("      }\n\n")
+        .append("      @java.lang.Override\n")
+        .append("      protected java.lang.@org.jspecify.annotations.Nullable Object[] read(").append(self).append(" s$) {\n")
+        .append("        return new java.lang.@org.jspecify.annotations.Nullable Object[] {").append(read).append("};\n")
+        .append("      }\n\n")
+        .append("      @java.lang.Override\n")
+        .append("      @java.lang.SuppressWarnings({\"unchecked\", \"NullAway\"})\n")
+        .append("      protected ").append(self).append(" build(java.lang.@org.jspecify.annotations.Nullable Object[] v$) {\n")
+        .append("        return ").append(construct(self, String.join(", ", casts))).append(";\n")
+        .append("      }\n")
+        .append("    }\n\n");
+    if (typeParams.isEmpty()) {
+      out.append("    private static final Shape SHAPE = new Shape();\n\n")
+          .append("    static ").append(type).append(" shape() {\n")
+          .append("      return SHAPE;\n")
+          .append("    }\n");
+    } else {
+      // one shape serves every parameterization: it only reads components and calls the constructor
+      out.append("    @java.lang.SuppressWarnings(\"rawtypes\")\n")
+          .append("    private static final Shape SHAPE = new Shape();\n\n")
+          .append("    @java.lang.SuppressWarnings(\"unchecked\")\n")
+          .append("    static ").append(generic(typeParams)).append(type).append(" shape() {\n")
+          .append("      return (").append(type).append(") (jfocal.RecordShape<?>) SHAPE;\n")
+          .append("    }\n");
     }
-    out.append("    }\n\n")
-        .append("    @java.lang.Override\n")
-        .append("    protected ").append(self).append(" construct() {\n")
-        .append("      return ")
-        .append(construct(self, components.stream().map(c -> "this." + c.name()).collect(Collectors.joining(", "))))
-        .append(";\n")
-        .append("    }\n")
-        .append("  }\n");
+    out.append("  }\n");
   }
 
   private String fieldType(Model.Component c) {
@@ -325,14 +343,11 @@ final class CompanionWriter {
                   .collect(Collectors.joining(", "));
           rawMethod(out, "jfocal.Lens", focus, c.name(),
               drafted()
-                  ? "new jfocal.ComponentLens<" + self + ", " + draftType() + ", " + focus + ">(\n"
+                  ? "new jfocal.ComponentLens<" + self + ", " + focus + ">(\n"
                       + "          s$ -> s$." + c.name() + "(),\n"
                       + "          (s$, v$) -> " + construct(self, args) + ",\n"
-                      + "          " + draftClass() + ".class,\n"
-                      + "          " + draftType() + "::new,\n"
-                      + "          " + index + ",\n"
-                      + "          d$ -> d$." + c.name() + ",\n"
-                      + "          (d$, v$) -> d$." + c.name() + " = v$)"
+                      + "          " + shapeCall() + ",\n"
+                      + "          " + index + ")"
                   : "jfocal.Lens.<" + self + ", " + focus + ">from(\n"
                       + "          s$ -> s$." + c.name() + "(),\n"
                       + "          (s$, v$) -> " + construct(self, args) + ")");

@@ -1,9 +1,7 @@
 package jfocal.bench;
 
 import java.util.concurrent.TimeUnit;
-import jfocal.Binding;
 import jfocal.Lens;
-import jfocal.Updater;
 import jfocal.sample.people.Address;
 import jfocal.sample.people.City;
 import jfocal.sample.people.Company;
@@ -33,47 +31,7 @@ public class UpdateBench {
   static final Lens<Company, String> STREET = Company_.ceo().address().street();
   static final Lens<Company, String> CITY = Company_.ceo().address().city().name();
 
-  @SuppressWarnings("unchecked")
-  static final Binding<Company>[] PREBUILT =
-      new Binding[] {
-        Company_.name("Acme Ltd"),
-        CEO_NAME.of("Bob"),
-        CEO_AGE.modified(a -> a + 1),
-        STREET.of("1 Rue"),
-        CITY.of("Lyon")
-      };
-
   Company company;
-
-  /** Experiment: the draft run alone, bindings made once. */
-  @Benchmark
-  public Company xPrebuiltBindings() {
-    return Company_.update(company).with(PREBUILT);
-  }
-
-  /** Experiment: making the five bindings alone. */
-  @Benchmark
-  public Object xMakeBindings() {
-    return new Object[] {
-      Company_.name("Acme Ltd"),
-      CEO_NAME.of("Bob"),
-      CEO_AGE.modified(a -> a + 1),
-      STREET.of("1 Rue"),
-      CITY.of("Lyon")
-    };
-  }
-
-  /** Experiment: the same prebuilt bindings, one at a time, no draft. */
-  @Benchmark
-  public Company xPrebuiltOneByOne() {
-    return Updater.of(company).with(PREBUILT);
-  }
-
-  /** Experiment: one root-level binding through a draft. */
-  @Benchmark
-  public Company xOneShallowBinding() {
-    return Company_.update(company).with(PREBUILT[0]);
-  }
 
   @Setup
   public void setup() {

@@ -34,7 +34,7 @@ final class Rooted {
   static <S, C extends @Nullable Object, B extends @Nullable Object> Lens<S, B> lens(
       Chain<S, C> chain, Lens<C, B> next) {
     return switch (next) {
-      case ComponentLens<?, ?, ?> link -> new RootedLens<>(chain.then((ComponentLens<?, ?, B>) link), null);
+      case ComponentLens<?, ?> link -> new RootedLens<>(chain.then((ComponentLens<?, B>) link), null);
       case RootedLens<?, ?, ?> r -> {
         RootedLens<C, Object, B> rest = (RootedLens<C, Object, B>) r;
         yield new RootedLens<>(chain.then(rest.chain), rest.tail);
@@ -48,7 +48,7 @@ final class Rooted {
       Chain<S, C> chain, @Nullable Affine<C, B> next) {
     return switch (next) {
       case null -> new RootedAffine<>((Chain<S, B>) chain, null);
-      case ComponentLens<?, ?, ?> link -> new RootedAffine<>(chain.then((ComponentLens<?, ?, B>) link), null);
+      case ComponentLens<?, ?> link -> new RootedAffine<>(chain.then((ComponentLens<?, B>) link), null);
       case RootedLens<?, ?, ?> r -> {
         RootedLens<C, Object, B> rest = (RootedLens<C, Object, B>) r;
         yield new RootedAffine<>(chain.then(rest.chain), rest.tail);
@@ -66,7 +66,7 @@ final class Rooted {
       Chain<S, C> chain, @Nullable Traversal<C, B> next) {
     return switch (next) {
       case null -> new RootedTraversal<>((Chain<S, B>) chain, null);
-      case ComponentLens<?, ?, ?> link -> new RootedTraversal<>(chain.then((ComponentLens<?, ?, B>) link), null);
+      case ComponentLens<?, ?> link -> new RootedTraversal<>(chain.then((ComponentLens<?, B>) link), null);
       case Base<?, ?, ?, ?> r -> {
         Base<C, Object, B, Traversal<Object, B>> rest = (Base<C, Object, B, Traversal<Object, B>>) r;
         yield new RootedTraversal<>(chain.then(rest.chain), rest.tail);

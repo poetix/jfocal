@@ -1,6 +1,5 @@
 package jfocal;
 
-import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -47,12 +46,10 @@ public final class Updater<S> {
    * An updater that applies component bindings through a draft of {@code source}, building the
    * record once. Generated companions call this.
    *
-   * @param draftType the companion's draft class; for a generic record, its raw class literal
-   * @param open makes a draft from a record
+   * @param shape reads and builds the record as an array of components
    */
-  public static <S, D extends Draft<S>> Updater<S> drafted(
-      S source, Class<?> draftType, Function<S, D> open) {
-    return new Updater<>(source, (s, bindings) -> drafted(s, draftType, open, bindings));
+  public static <S> Updater<S> drafted(S source, RecordShape<S> shape) {
+    return new Updater<>(source, (s, bindings) -> drafted(s, shape, bindings));
   }
 
   /** Returns a copy of the source with {@code bindings} applied, left to right. */
@@ -69,24 +66,35 @@ public final class Updater<S> {
     return current;
   }
 
-  private static <S, D extends Draft<S>> S drafted(
-      S source, Class<?> draftType, Function<S, D> open, Binding<S>[] bindings) {
+  @SuppressWarnings("unchecked") // a draft of shape builds an S
+  private static <S> S drafted(S source, RecordShape<S> shape, Binding<S>[] bindings) {
     S current = source;
-    @Nullable D draft = null;
-    for (Binding<S> b : bindings) {
-      if (b instanceof Binding.Component<S, ?> c && c.draftType() == draftType) {
+    @Nullable Draft draft = null;
+    for (int i = 0; i < bindings.length; i++) {
+      Binding<S> b = bindings[i];
+      if (joins(b, shape)) {
         if (draft == null) {
-          draft = open.apply(current);
+          if (i + 1 == bindings.length || !joins(bindings[i + 1], shape)) {
+            // a run of one: a plain copy builds the same records, without a draft's overhead
+            current = b.applyTo(current);
+            continue;
+          }
+          draft = shape.open(current);
         }
-        c.writeTo(draft);
+        ((Binding.Component<S, ?>) b).writeTo(draft);
       } else {
         if (draft != null) {
-          current = draft.build();
+          current = (S) draft.build();
           draft = null;
         }
         current = b.applyTo(current);
       }
     }
-    return draft == null ? current : draft.build();
+    return draft == null ? current : (S) draft.build();
+  }
+
+  /** Whether {@code b} writes to a draft of {@code shape}. */
+  private static boolean joins(Binding<?> b, RecordShape<?> shape) {
+    return b instanceof Binding.Component<?, ?> c && c.recordType() == shape.type();
   }
 }

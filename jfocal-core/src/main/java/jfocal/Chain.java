@@ -20,7 +20,7 @@ final class Chain<S, C extends @Nullable Object> {
   /** The chain without its last link, or null if this chain has one link. */
   private final @Nullable Chain<?, ?> prefix;
 
-  private final ComponentLens<?, ?, ?> last;
+  private final ComponentLens<?, ?> last;
   private final boolean lastGuarded;
   private final int size;
 
@@ -30,22 +30,22 @@ final class Chain<S, C extends @Nullable Object> {
    */
   private @Nullable Flat flat;
 
-  private record Flat(ComponentLens<?, ?, ?>[] links, boolean[] guarded, boolean anyGuard) {}
+  private record Flat(ComponentLens<?, ?>[] links, boolean[] guarded, boolean anyGuard) {}
 
   private Chain(
-      @Nullable Chain<?, ?> prefix, ComponentLens<?, ?, ?> last, boolean lastGuarded, int size) {
+      @Nullable Chain<?, ?> prefix, ComponentLens<?, ?> last, boolean lastGuarded, int size) {
     this.prefix = prefix;
     this.last = last;
     this.lastGuarded = lastGuarded;
     this.size = size;
   }
 
-  static <S, A extends @Nullable Object> Chain<S, A> of(ComponentLens<S, ?, A> lens) {
+  static <S, A extends @Nullable Object> Chain<S, A> of(ComponentLens<S, A> lens) {
     return new Chain<>(null, lens, false, 1);
   }
 
   /** This chain followed by {@code next}. */
-  <B extends @Nullable Object> Chain<S, B> then(ComponentLens<?, ?, B> next) {
+  <B extends @Nullable Object> Chain<S, B> then(ComponentLens<?, B> next) {
     return new Chain<>(this, next, false, size + 1);
   }
 
@@ -68,7 +68,7 @@ final class Chain<S, C extends @Nullable Object> {
   private Flat flat() {
     Flat f = flat;
     if (f == null) {
-      ComponentLens<?, ?, ?>[] links = new ComponentLens<?, ?, ?>[size];
+      ComponentLens<?, ?>[] links = new ComponentLens<?, ?>[size];
       boolean[] guarded = new boolean[size];
       @Nullable Chain<?, ?> c = this;
       for (int i = size - 1; c != null; i--, c = c.prefix) {
@@ -85,9 +85,9 @@ final class Chain<S, C extends @Nullable Object> {
     return f;
   }
 
-  /** The draft class of the record the chain starts at. */
-  Class<?> draftType() {
-    return flat().links()[0].draftType();
+  /** The class of the record the chain starts at, which identifies the draft it writes to. */
+  Class<?> recordType() {
+    return flat().links()[0].recordType();
   }
 
   /** The value at the end of the chain, or {@link #ABSENT} if a guard stopped it. */
@@ -118,7 +118,7 @@ final class Chain<S, C extends @Nullable Object> {
   @SuppressWarnings({"unchecked", "NullAway"})
   S modify(S source, UnaryOperator<C> f) {
     Flat fl = flat();
-    ComponentLens<?, ?, ?>[] links = fl.links();
+    ComponentLens<?, ?>[] links = fl.links();
     int n = size;
     @Nullable Object[] values = new Object[n + 1];
     values[0] = source;
@@ -136,36 +136,51 @@ final class Chain<S, C extends @Nullable Object> {
     return (S) value;
   }
 
+  /** Whether any link is guarded, so that a write must check {@link #reaches(Draft)} first. */
+  boolean guarded() {
+    return flat().anyGuard();
+  }
+
   /**
-   * Applies {@code f} at the end of the chain, through nested drafts below {@code draft}. Guards
-   * are checked once, up front, so the links below need not check them again.
+   * The chain as a route through drafts: {@code indices[i]} is link {@code i}'s component index,
+   * and {@code shapes[i]} the shape of the record link {@code i} reaches, for opening its nested
+   * draft. Built when the first binding is made from the chain.
    */
-  void write(Draft<?> draft, UnaryOperator<C> f, boolean constant) {
-    Flat fl = flat();
-    if (fl.anyGuard() && !reaches(draft)) {
-      return;
+  record Route(int[] indices, RecordShape<?>[] shapes) {}
+
+  private @Nullable Route route;
+
+  Route route() {
+    Route r = route;
+    if (r == null) {
+      ComponentLens<?, ?>[] links = flat().links();
+      int[] indices = new int[size];
+      RecordShape<?>[] shapes = new RecordShape<?>[size - 1];
+      for (int i = 0; i < size; i++) {
+        indices[i] = links[i].index();
+        if (i > 0) {
+          shapes[i - 1] = links[i].shape();
+        }
+      }
+      r = new Route(indices, shapes);
+      route = r; // racy but safe, as for flat
     }
-    ComponentLens<?, ?, ?>[] links = fl.links();
-    Draft<?> current = draft;
-    for (int i = 0; i < size - 1; i++) {
-      current = links[i].descend(current, links[i + 1]);
-    }
-    links[size - 1].update(current, f, constant);
+    return r;
   }
 
   /**
    * Whether the chain reaches a value from {@code draft}, checked without opening nested drafts: a
    * binding stopped by a guard must not copy the records above the guard.
    */
-  private boolean reaches(Draft<?> draft) {
+  boolean reaches(Draft draft) {
     Flat f = flat();
-    Draft<?> current = draft;
+    Draft current = draft;
     @Nullable Object value = null;
     boolean inDraft = true;
     for (int i = 0; i < size; i++) {
-      ComponentLens<?, ?, ?> link = f.links()[i];
+      ComponentLens<?, ?> link = f.links()[i];
       if (inDraft) {
-        Draft<?> child = link.child(current);
+        Draft child = link.child(current);
         if (child != null) {
           current = child; // an open draft means a non-null value
           continue;
@@ -184,7 +199,7 @@ final class Chain<S, C extends @Nullable Object> {
 
   /** A binding that applies {@code f} to the value at the end of the chain. */
   Binding<S> bind(UnaryOperator<C> f) {
-    return new Binding.Component<>(this, f, false);
+    return new Binding.Component<>(this, f, false, null);
   }
 
   /**
@@ -192,6 +207,6 @@ final class Chain<S, C extends @Nullable Object> {
    * needs the old value, so a draft open for it is dropped rather than built.
    */
   Binding<S> bindConstant(C value) {
-    return new Binding.Component<>(this, _ -> value, true);
+    return new Binding.Component<>(this, _ -> value, true, value);
   }
 }

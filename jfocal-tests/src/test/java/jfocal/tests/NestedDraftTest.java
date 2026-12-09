@@ -138,8 +138,15 @@ class NestedDraftTest {
   @Test
   void guardedLinksSkipNulls() {
     Root none = drafted(ROOT, List.of(Root_.mid().spare().nonNull().value().of("x")));
-    assertThat(none).isEqualTo(ROOT);
-    assertThat(Counts.get()).isEqualTo(Map.of("Root", 1)); // no Mid or Leaf built
+    assertThat(none).isSameAs(ROOT);
+    assertThat(Counts.get()).isEmpty(); // nothing built: the guard stopped the only binding
+
+    Root labelled =
+        drafted(
+            ROOT,
+            List.of(Root_.mid().spare().nonNull().value().of("x"), Root_.mid().label().of("L")));
+    assertThat(labelled.mid().label()).isEqualTo("L");
+    assertThat(Counts.get()).isEqualTo(Map.of("Root", 1, "Mid", 1)); // no Leaf built
 
     Root withSpare = Root_.mid().spare().set(ROOT, new Leaf("s", 0));
     Root updated =

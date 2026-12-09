@@ -264,24 +264,26 @@ three, one for each record that changes.
 chain as it is composed. A binding made from it means "apply this function to the field at the end
 of `address → city → name`".
 
-**A draft is a mutable copy of one record.** Every companion generates a private draft class with
-one mutable field per component. `update(person)` opens a draft for `Person`. Each binding walks
-its chain down from there, opening a draft for each record it passes through, or reusing one that
-is already open, and changes the field at the end. After the three bindings above, the drafts look
-like this:
+**A draft is one record's components in an array.** Every companion generates a `RecordShape`
+with two methods: `read`, which copies a record's components into an array in constructor order,
+and `build`, which calls the canonical constructor with them. `update(person)` reads `Person` into
+a draft. Each binding walks its chain down from there by component index, opening a draft for each
+record it passes through, or reusing one that is already open, and writes the slot at the end. A
+nested draft sits in its parent's slot until it is built. After the three bindings above, the
+drafts look like this:
 
 ```
-Person draft   name  nickname  age = 42  address  billing  previous
-                                            │
-                                            ▼
-Address draft  street = "1 Rue"  postcode  city
-                                            │
-                                            ▼
-City draft     name = "Lyon"  country
+Person draft   [0] name  [1] nickname  [2] age = 42  [3] address  [4] billing  [5] previous
+                                                          │
+                                                          ▼
+Address draft  [0] street = "1 Rue"  [1] postcode  [2] city
+                                                     │
+                                                     ▼
+City draft     [0] name = "Lyon"  [1] country
 ```
 
 **Drafts are built innermost first.** When the bindings run out, the `City` draft is built and
-written into the `Address` draft's `city` field. Then the `Address` draft is built and written into
+written into the `Address` draft's `city` slot. Then the `Address` draft is built and written into
 the `Person` draft, and the `Person` draft is built. Each build is one call to the canonical
 constructor. The `billing` and `previous` components were never opened, so the new `Person` holds
 the same objects as the old one.
@@ -305,6 +307,8 @@ Rules that keep the result equal to applying the bindings one at a time:
 - **Bindings from other optics see a real record.** A binding from an optic with no chain, such as
   a hand-written `Lens.from(...)` over the whole `Person`, needs a `Person`. The drafts are built,
   the binding is applied, and a new draft is opened from the result.
+- **A run of one binding skips the draft.** Copying along the path builds the same records, and is
+  cheaper than reading them into arrays first.
 - **Generic records and type variables work too.** A component typed by a type variable returns a
   plain optic, but re-entering paths with `focus(...)` keeps the chain:
   `Address_.focus(Holder_.pair().second()).city().name().of("Lyon")` uses drafts all the way down.
@@ -324,12 +328,12 @@ read them as ratios rather than absolutes.
 | --- | --- | --- |
 | `get` four levels deep, path in a static field | 12.7 ns | 0.8 ns |
 | `set` four levels deep, path in a static field | 35.8 ns, 168 B | 11.6 ns, 128 B |
-| the same `set`, path built at the call site | 44.2 ns, 536 B | |
+| the same `set`, path built at the call site | 45.1 ns, 504 B | |
 | `set` at depth 64 | 348 ns, 1.8 KB | |
 | `modify` every element of a 10,000-element list | 341 µs | 285 µs |
 | `toList` over the same list | 104 µs | 44 µs |
-| `update(...).with(...)`, 5 bindings, 4 records deep | 213 ns, 800 B | 12.9 ns, 128 B |
-| the same 5 bindings applied one at a time | 103 ns, 568 B | |
+| `update(...).with(...)`, 5 bindings, 4 records deep | 163 ns, 872 B | 12.7 ns, 128 B |
+| the same 5 bindings applied one at a time | 100 ns, 568 B | |
 
 The cost of a deep `set` grows linearly with depth, and so does the cost of building a path. Each
 step adds one link to a shared chain, so a path of depth 64 is built in 0.37 µs.
@@ -338,11 +342,24 @@ What to watch for:
 
 - **Keep paths you use in a loop.** A path is immutable and safe to share, so a `static final`
   field works. Building one costs about as much as using it.
-- **`update` saves constructor calls, not time.** It builds each changed record once, where
-  bindings applied one at a time copy every record on the path once per binding. For a handful of
-  bindings on small records the one-at-a-time version is about twice as fast, because the draft
-  machinery costs more than the copies it saves. Use `update` when constructors are expensive
-  (validation, defensive copies), when records are wide, or when many bindings share a long path.
+- **`update` pays off from about four bindings.** It builds each changed record once, where
+  bindings applied one at a time copy every record on the path once per binding. With n bindings
+  under one record four levels deep:
+
+  | n | `update` | one at a time |
+  | --- | --- | --- |
+  | 1 | 36 ns | 34 ns |
+  | 2 | 79 ns | 60 ns |
+  | 4 | 112 ns | 120 ns |
+  | 8 | 152 ns | 246 ns |
+  | 16 | 236 ns | 486 ns |
+
+  Reading the four records into drafts and building them again costs about 80 ns, and each
+  binding about 9 ns on top. Applied one at a time, each binding copies the whole path, about
+  30 ns at this depth. A run of one binding skips the draft, so `update` is never much slower than a copy.
+  The cost per record is mostly calls the JIT cannot inline: one `read` and one `build` per record,
+  through a call site that sees every record type. Handwritten code has no such calls, which is
+  why it is ten times faster than either.
 - **Indexed bindings copy the whole list.** Each `at(i)` binding copies the list it changes, so
   ten `at` bindings on a 10,000-element list take 36 µs against 12 µs for one `modify` of the
   list that changes all ten elements. Batch changes to a collection into one function.
@@ -372,8 +389,8 @@ variables and reports errors that a clean build does not.
   at most once for each binding that reads it.
 - **Torture tests** (`TortureTest`). Records sharing a child, mutable maps, and cycles built
   through mutable maps; see below.
-- **Mutation testing** (pitest, `STRONGER` mutators, over `jfocal-core`). 231 of 235 mutants are
-  killed. The four survivors are equivalent: removing a cache, an early exit that only saves
+- **Mutation testing** (pitest, `STRONGER` mutators, over `jfocal-core`). 240 of 248 mutants are
+  killed. The eight survivors are equivalent: removing a cache, an early exit that only saves
   work, or a defensive type check gives the same results.
 
 ### Shared children, mutable maps and cycles
