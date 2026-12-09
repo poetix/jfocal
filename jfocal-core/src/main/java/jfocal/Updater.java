@@ -12,11 +12,16 @@ import org.jspecify.annotations.Nullable;
  * }</pre>
  *
  * <p>Bindings apply left to right. For a record whose companion has a draft (any non-generic
- * record), each run of bindings to that record's own components is collected into the draft and
- * applied with a single constructor call, instead of one copy per binding. Any other binding, such
- * as {@code Person_.address().city().of(city)}, first flushes the draft, then applies as an
- * ordinary update. The result is the same as applying the bindings one at a time, provided the
- * record's constructor does not normalise its arguments.
+ * record), {@code with} copies the record's components into the draft, applies each binding to its
+ * component there, and builds the record with a single constructor call. That covers every binding
+ * made from a generated path, however deep, because those optics remember the component they start
+ * at (see {@link ComponentLens}).
+ *
+ * <p>A binding from any other optic, such as a hand-written lens over the whole record, needs a
+ * real record: the draft is built, the binding applied, and a new draft opened from the result.
+ *
+ * <p>The result is the same as applying the bindings one at a time, provided the record's
+ * constructor does not normalise its arguments.
  *
  * @param <S> the type being updated
  */

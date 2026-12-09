@@ -6,9 +6,10 @@ import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A value bound to an optic: an update waiting for a source to apply to.
+ * A value or function bound to an optic: an update waiting for a source to apply to.
  *
- * <p>Make one with {@link Traversal#of(Object) optic.of(value)}, or with a generated companion's
+ * <p>Make one with {@link Traversal#of(Object) optic.of(value)}, {@link Traversal#modified
+ * optic.modified(f)}, or a generated companion's
  * one-argument component method, and apply it with an {@link Updater}:
  *
  * <pre>{@code
@@ -38,8 +39,9 @@ public sealed interface Binding<S> permits Binding.Modify, Binding.Component {
 
   /**
    * A binding to one record component: a function from the component's old value to its new one.
-   * Inside a run of component bindings it reads and writes the record's draft, so earlier
-   * bindings in the run are visible to it.
+   * Made by a {@link ComponentLens} or by any optic composed from one, so a deep path's binding
+   * updates the component it starts at. An {@link Updater} applies it to the record's draft,
+   * where earlier bindings are visible to it.
    *
    * @param <D> the draft type of the record's companion
    * @param <A> the component type

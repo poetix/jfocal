@@ -8,8 +8,9 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A lens to one component of a record, which also knows how to write that component into the
- * record's draft. Its {@link #of} and {@link #modified} make a {@link Binding.Component}, which an {@link Updater}
- * can combine with others into a single constructor call.
+ * record's draft. Its {@link #of} and {@link #modified} make a {@link Binding.Component}, which
+ * an {@link Updater} applies to the record's draft. Optics composed from it with {@code then} keep
+ * this lens as their root, so bindings made from them do the same, however deep they reach.
  *
  * <p>Generated companions build these; there is little reason to make one by hand.
  *
@@ -17,7 +18,8 @@ import org.jspecify.annotations.Nullable;
  * @param <D> the draft type of the record's companion
  * @param <A> the component type
  */
-public final class ComponentLens<S, D, A extends @Nullable Object> implements Lens<S, A> {
+public final class ComponentLens<S, D, A extends @Nullable Object>
+    implements Lens<S, A>, Rooted.Narrowing {
   private final Function<S, A> get;
   private final BiFunction<S, A, S> set;
   private final Class<D> draftType;
@@ -56,11 +58,39 @@ public final class ComponentLens<S, D, A extends @Nullable Object> implements Le
 
   @Override
   public Binding<S> of(A value) {
-    return new Binding.Component<>(this, draftType, take, put, _ -> value);
+    return bind(_ -> value);
   }
 
   @Override
   public Binding<S> modified(UnaryOperator<A> f) {
-    return new Binding.Component<>(this, draftType, take, put, f);
+    return bind(f);
+  }
+
+  /** A binding that updates this component with {@code update}. */
+  Binding<S> bind(UnaryOperator<A> update) {
+    return new Binding.Component<>(this, draftType, take, put, update);
+  }
+
+  /** Composes, remembering this component as the root; see {@link Binding.Component}. */
+  @Override
+  public <B extends @Nullable Object> Lens<S, B> then(Lens<A, B> next) {
+    return new Rooted.RootedLens<>(this, next);
+  }
+
+  /** Composes, remembering this component as the root; see {@link Binding.Component}. */
+  @Override
+  public <B extends @Nullable Object> Affine<S, B> then(Affine<A, B> next) {
+    return new Rooted.RootedAffine<>(this, next);
+  }
+
+  /** Composes, remembering this component as the root; see {@link Binding.Component}. */
+  @Override
+  public <B extends @Nullable Object> Traversal<S, B> then(Traversal<A, B> next) {
+    return new Rooted.RootedTraversal<>(this, next);
+  }
+
+  @Override
+  public Traversal<?, ?> narrowed() {
+    return new Rooted.RootedAffine<>(this, Rooted.<A, Object>present());
   }
 }

@@ -235,10 +235,58 @@ class GeneratedOpticsTest {
     assertThat(updated).isEqualTo(new Counted("b", 2, PARIS));
     assertThat(Counted.CONSTRUCTED.get()).isEqualTo(2); // one for update, one for the expected value
 
-    // a deep binding in the middle splits the run in two
+    // Deep bindings start at a component too, so they also write to the draft.
     Counted.CONSTRUCTED.set(0);
-    Counted_.update(start).with(Counted_.a("b"), Counted_.c().name().of("x"), Counted_.b(2));
+    Counted deep =
+        Counted_.update(start)
+            .with(
+                Counted_.a("b"),
+                Counted_.c().name().of("x"),
+                Counted_.c().country().modified(String::toLowerCase),
+                Counted_.b(2));
+    assertThat(Counted.CONSTRUCTED.get()).isEqualTo(1);
+    assertThat(deep).isEqualTo(new Counted("b", 2, new City("x", "uk")));
+  }
+
+  @Test
+  void bindingsThatDoNotStartAtAComponentSeeABuiltRecord() {
+    Counted start = new Counted("a", 1, LONDON);
+    Lens<Counted, Counted> whole = Lens.identity();
+    Counted.CONSTRUCTED.set(0);
+    Counted updated =
+        Counted_.update(start)
+            .with(
+                Counted_.a("b"),
+                whole.modified(c -> new Counted(c.a() + "!", c.b(), c.c())), // sees a = "b"
+                Counted_.b(2));
+    // one build before the foreign binding, one inside it, one at the end
     assertThat(Counted.CONSTRUCTED.get()).isEqualTo(3);
+    assertThat(updated).isEqualTo(new Counted("b!", 2, LONDON));
+  }
+
+  @Test
+  void rootedOpticsKeepTheirRootThroughEveryStep() {
+    Person p =
+        Person_.update(ALICE)
+            .with(
+                Person_.billing(HOME),
+                Person_.billing().nonNull().postcode().nonNull().modified(String::toLowerCase),
+                Person_.previous().each().city().name().modified(String::toUpperCase),
+                Person_.previous().at(0).street().of("first"),
+                Person_.address().then(Address_.city()).then(jfocal.sample.people.City_.country()).of("GB"));
+    assertThat(p.billing()).isEqualTo(new Address("1 High St", "n1 1aa", LONDON));
+    assertThat(p.previous())
+        .containsExactly(new Address("first", null, new City("PARIS", "FR")), new Address("1 High St", "N1 1AA", new City("LONDON", "UK")));
+    assertThat(p.address().city().country()).isEqualTo("GB");
+
+    // The rooted optics behave like the plain composition.
+    Lens<Person, String> plain =
+        Lens.<Person, Address>from(Person::address, (q, a) -> Person_.address().set(q, a))
+            .then(Address_.city()).then(jfocal.sample.people.City_.name());
+    Lens<Person, String> rooted = Person_.address().city().name();
+    assertThat(rooted.get(ALICE)).isEqualTo(plain.get(ALICE));
+    assertThat(rooted.set(ALICE, "Leeds")).isEqualTo(plain.set(ALICE, "Leeds"));
+    assertThat(rooted.set(ALICE, rooted.get(ALICE))).isEqualTo(ALICE);
   }
 
   @Test

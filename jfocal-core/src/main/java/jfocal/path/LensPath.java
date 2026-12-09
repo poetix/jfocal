@@ -41,4 +41,22 @@ public abstract class LensPath<S, A extends @Nullable Object> implements Lens<S,
   public final Binding<S> modified(UnaryOperator<A> f) {
     return optic.modified(f);
   }
+
+  /** Delegates, so composing keeps what the wrapped optic knows, such as its root component. */
+  @Override
+  public final <B extends @Nullable Object> jfocal.Lens<S, B> then(jfocal.Lens<A, B> next) {
+    return optic.then(next);
+  }
+
+  /** Delegates, so composing keeps what the wrapped optic knows, such as its root component. */
+  @Override
+  public final <B extends @Nullable Object> jfocal.Affine<S, B> then(jfocal.Affine<A, B> next) {
+    return optic.then(next);
+  }
+
+  /** Delegates, so composing keeps what the wrapped optic knows, such as its root component. */
+  @Override
+  public final <B extends @Nullable Object> jfocal.Traversal<S, B> then(jfocal.Traversal<A, B> next) {
+    return optic.then(next);
+  }
 }

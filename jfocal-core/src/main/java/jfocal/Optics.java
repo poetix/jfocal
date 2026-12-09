@@ -26,6 +26,11 @@ public final class Optics {
    * the source unchanged where the focus is null.
    */
   public static <S, A> Affine<S, A> nonNull(Affine<S, @Nullable A> optic) {
+    if (optic instanceof Rooted.Narrowing rooted) {
+      @SuppressWarnings("unchecked")
+      Affine<S, A> narrowed = (Affine<S, A>) rooted.narrowed();
+      return narrowed;
+    }
     return Affine.from(
         s -> {
           @Nullable A a = optic.find(s).orElse(null);
@@ -36,6 +41,11 @@ public final class Optics {
 
   /** Narrows a traversal with nullable foci to one that skips null foci. */
   public static <S, A> Traversal<S, A> nonNull(Traversal<S, @Nullable A> optic) {
+    if (optic instanceof Rooted.Narrowing rooted) {
+      @SuppressWarnings("unchecked")
+      Traversal<S, A> narrowed = (Traversal<S, A>) rooted.narrowed();
+      return narrowed;
+    }
     return Traversal.from(
         (s, f) -> optic.modify(s, a -> a == null ? null : f.apply(a)),
         (s, k) ->

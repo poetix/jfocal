@@ -240,12 +240,19 @@ Person updated = Person_.update(person).with(
     Person_.address().city().name().of("Lyon"));
 ```
 
-A binding made from one of the record's own component lenses, with `of` or `modified`, carries
-its place in the canonical constructor. `update` collects each run of such bindings into a private draft (one mutable field
-per component) and builds the record with **one constructor call**. Any other binding, such as
-`Person_.address().city().of(c)`, flushes the draft and applies as an ordinary update. The result
-is the same as applying the bindings one at a time, provided the constructor does not normalise
-its arguments.
+Every generated path starts at one of the record's components, and the optic remembers which.
+So a binding made from it, however deep, means "update the `address` component with this
+function". `update` copies the component values into a private draft (one mutable field per
+component), applies each binding to its field in order, and calls the canonical constructor
+**once**. The update above builds one `Person`, plus the `Address` and `City` records the
+`"Lyon"` binding changes.
+
+The exception is a binding from an optic that doesn't start at a component, such as a
+hand-written `Lens.from(...)` over the whole record. That binding needs a real record, so
+`update` builds one, applies the binding to it, and continues with a fresh draft.
+
+The result is always the same as applying the bindings one at a time, provided the constructor
+does not normalise its arguments.
 
 ## Limits
 
@@ -253,7 +260,7 @@ its arguments.
   Java has no higher-kinded types for the path to carry `B`'s navigation. Resume with the target's
   companion: `Address_.focus(Holder_.pair().second()).city()`.
 - **Generic records don't get a draft**, because the draft's class literal would be a raw type.
-  Their `update` applies bindings one at a time.
+  Their `update` applies bindings one at a time, building a copy for each.
 - **Normalising constructors break lens laws.** Setters use the canonical constructor, so a
   compact constructor that normalises its arguments breaks set-get. Its invariants still hold on
   every update.
