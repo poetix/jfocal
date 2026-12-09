@@ -37,9 +37,16 @@ public interface Affine<S, A extends @Nullable Object> extends Traversal<S, A> {
   @Override
   S set(S source, A value);
 
+  /** {@inheritDoc} Returns {@code source} itself if {@code f} returns the focus unchanged. */
   @Override
   default S modify(S source, UnaryOperator<A> f) {
-    return find(source).map(a -> set(source, f.apply(a))).orElse(source);
+    return find(source)
+        .map(
+            a -> {
+              A updated = f.apply(a);
+              return updated == a ? source : set(source, updated);
+            })
+        .orElse(source);
   }
 
   @Override

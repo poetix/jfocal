@@ -46,18 +46,18 @@ public abstract class PrismPath<S, A extends @Nullable Object> implements Prism<
   /** Delegates, so composing keeps what the wrapped optic knows, such as its root component. */
   @Override
   public final <B extends @Nullable Object> jfocal.Prism<S, B> then(jfocal.Prism<A, B> next) {
-    return optic.then(next);
+    return optic.then(Unwrap.optic(next));
   }
 
   /** Delegates, so composing keeps what the wrapped optic knows, such as its root component. */
   @Override
   public final <B extends @Nullable Object> jfocal.Affine<S, B> then(jfocal.Affine<A, B> next) {
-    return optic.then(next);
+    return optic.then(Unwrap.optic(next));
   }
 
   /** Delegates, so composing keeps what the wrapped optic knows, such as its root component. */
   @Override
   public final <B extends @Nullable Object> jfocal.Traversal<S, B> then(jfocal.Traversal<A, B> next) {
-    return optic.then(next);
+    return optic.then(Unwrap.optic(next));
   }
 }

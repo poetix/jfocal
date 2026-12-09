@@ -14,7 +14,8 @@ import org.jspecify.annotations.Nullable;
  * Optics for nullable values and the standard collections.
  *
  * <p>Collections built by these optics are unmodifiable and keep iteration order. Lists and maps
- * may hold nulls when their element type is nullable.
+ * may hold nulls when their element type is nullable. When nothing changes (every function returns
+ * the very object it was given), the source collection itself is returned, not a copy.
  */
 public final class Optics {
   private Optics() {}
@@ -63,10 +64,13 @@ public final class Optics {
     return Traversal.from(
         (list, f) -> {
           List<E> out = new ArrayList<>(list.size());
+          boolean changed = false;
           for (E e : list) {
-            out.add(f.apply(e));
+            E updated = f.apply(e);
+            changed |= updated != e;
+            out.add(updated);
           }
-          return Collections.unmodifiableList(out);
+          return changed ? Collections.unmodifiableList(out) : list;
         },
         (list, k) -> list.forEach(k));
   }
@@ -79,6 +83,9 @@ public final class Optics {
                 ? Optional.ofNullable(list.get(index))
                 : Optional.empty(),
         (list, e) -> {
+          if (list.get(index) == e) {
+            return list;
+          }
           List<E> out = new ArrayList<>(list);
           out.set(index, e);
           return Collections.unmodifiableList(out);
@@ -95,10 +102,13 @@ public final class Optics {
     return Traversal.from(
         (set, f) -> {
           Set<E> out = new LinkedHashSet<>();
+          boolean changed = false;
           for (E e : set) {
-            out.add(f.apply(e));
+            E updated = f.apply(e);
+            changed |= updated != e;
+            out.add(updated);
           }
-          return Collections.unmodifiableSet(out);
+          return changed ? Collections.unmodifiableSet(out) : set;
         },
         (set, k) -> set.forEach(k));
   }
@@ -108,17 +118,26 @@ public final class Optics {
     return Traversal.from(
         (map, f) -> {
           Map<K, V> out = new LinkedHashMap<>();
-          map.forEach((k, v) -> out.put(k, f.apply(v)));
-          return Collections.unmodifiableMap(out);
+          boolean[] changed = {false};
+          map.forEach(
+              (k, v) -> {
+                V updated = f.apply(v);
+                changed[0] |= updated != v;
+                out.put(k, updated);
+              });
+          return changed[0] ? Collections.unmodifiableMap(out) : map;
         },
         (map, k) -> map.values().forEach(k));
   }
 
-  /** Focuses on the value for {@code key}, if the map has one. */
+  /** Focuses on the value for {@code key}, if the map has one and it is not null. */
   public static <K, V extends @Nullable Object> Affine<Map<K, V>, V> mapAt(K key) {
     return Affine.from(
-        map -> map.containsKey(key) ? Optional.ofNullable(map.get(key)) : Optional.empty(),
+        map -> Optional.ofNullable(map.get(key)),
         (map, v) -> {
+          if (map.get(key) == v) {
+            return map;
+          }
           Map<K, V> out = new LinkedHashMap<>(map);
           out.put(key, v);
           return Collections.unmodifiableMap(out);

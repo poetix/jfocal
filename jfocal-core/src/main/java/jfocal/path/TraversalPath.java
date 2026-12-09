@@ -46,6 +46,6 @@ public abstract class TraversalPath<S, A extends @Nullable Object> implements Tr
   /** Delegates, so composing keeps what the wrapped optic knows, such as its root component. */
   @Override
   public final <B extends @Nullable Object> jfocal.Traversal<S, B> then(jfocal.Traversal<A, B> next) {
-    return optic.then(next);
+    return optic.then(Unwrap.optic(next));
   }
 }

@@ -1,7 +1,5 @@
 package jfocal;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
@@ -19,45 +17,86 @@ import org.jspecify.annotations.Nullable;
 final class Chain<S, C extends @Nullable Object> {
   private static final Object ABSENT = new Object();
 
-  private final List<ComponentLens<?, ?, ?>> links;
-  private final List<Boolean> guarded;
+  /** The chain without its last link, or null if this chain has one link. */
+  private final @Nullable Chain<?, ?> prefix;
 
-  private Chain(List<ComponentLens<?, ?, ?>> links, List<Boolean> guarded) {
-    this.links = links;
-    this.guarded = guarded;
+  private final ComponentLens<?, ?, ?> last;
+  private final boolean lastGuarded;
+  private final int size;
+
+  /**
+   * The links and guards as arrays, built on first use. Extending a chain shares its prefix, so
+   * building a path of depth n costs O(n) rather than O(n²) list copies.
+   */
+  private @Nullable Flat flat;
+
+  private record Flat(ComponentLens<?, ?, ?>[] links, boolean[] guarded, boolean anyGuard) {}
+
+  private Chain(
+      @Nullable Chain<?, ?> prefix, ComponentLens<?, ?, ?> last, boolean lastGuarded, int size) {
+    this.prefix = prefix;
+    this.last = last;
+    this.lastGuarded = lastGuarded;
+    this.size = size;
   }
 
   static <S, A extends @Nullable Object> Chain<S, A> of(ComponentLens<S, ?, A> lens) {
-    return new Chain<>(List.of(lens), List.of(false));
+    return new Chain<>(null, lens, false, 1);
   }
 
   /** This chain followed by {@code next}. */
   <B extends @Nullable Object> Chain<S, B> then(ComponentLens<?, ?, B> next) {
-    List<ComponentLens<?, ?, ?>> l = new ArrayList<>(links);
-    l.add(next);
-    List<Boolean> g = new ArrayList<>(guarded);
-    g.add(false);
-    return new Chain<>(List.copyOf(l), List.copyOf(g));
+    return new Chain<>(this, next, false, size + 1);
+  }
+
+  /** This chain followed by every link of {@code next}, guards included. */
+  @SuppressWarnings("unchecked")
+  <B extends @Nullable Object> Chain<S, B> then(Chain<?, B> next) {
+    Flat f = next.flat();
+    Chain<S, ?> c = this;
+    for (int i = 0; i < next.size; i++) {
+      c = new Chain<>(c, f.links()[i], f.guarded()[i], c.size + 1);
+    }
+    return (Chain<S, B>) c;
   }
 
   /** This chain, ending where its value is null. */
   <B> Chain<S, B> nonNull() {
-    List<Boolean> g = new ArrayList<>(guarded);
-    g.set(g.size() - 1, true);
-    return new Chain<>(links, List.copyOf(g));
+    return new Chain<>(prefix, last, true, size);
+  }
+
+  private Flat flat() {
+    Flat f = flat;
+    if (f == null) {
+      ComponentLens<?, ?, ?>[] links = new ComponentLens<?, ?, ?>[size];
+      boolean[] guarded = new boolean[size];
+      @Nullable Chain<?, ?> c = this;
+      for (int i = size - 1; c != null; i--, c = c.prefix) {
+        links[i] = c.last;
+        guarded[i] = c.lastGuarded;
+      }
+      boolean anyGuard = false;
+      for (boolean g : guarded) {
+        anyGuard |= g;
+      }
+      f = new Flat(links, guarded, anyGuard);
+      flat = f; // racy but safe: Flat is immutable once published through its final fields
+    }
+    return f;
   }
 
   /** The draft class of the record the chain starts at. */
   Class<?> draftType() {
-    return links.getFirst().draftType();
+    return flat().links()[0].draftType();
   }
 
   /** The value at the end of the chain, or {@link #ABSENT} if a guard stopped it. */
   private @Nullable Object walk(S source) {
+    Flat f = flat();
     @Nullable Object value = source;
-    for (int i = 0; i < links.size(); i++) {
-      value = links.get(i).getUntyped(value);
-      if (value == null && guarded.get(i)) {
+    for (int i = 0; i < size; i++) {
+      value = f.links()[i].getUntyped(value);
+      if (value == null && f.guarded()[i]) {
         return ABSENT;
       }
     }
@@ -78,37 +117,40 @@ final class Chain<S, C extends @Nullable Object> {
   /** Copies {@code source} with {@code f} applied at the end of the chain. */
   @SuppressWarnings({"unchecked", "NullAway"})
   S modify(S source, UnaryOperator<C> f) {
-    int n = links.size();
+    Flat fl = flat();
+    ComponentLens<?, ?, ?>[] links = fl.links();
+    int n = size;
     @Nullable Object[] values = new Object[n + 1];
     values[0] = source;
     for (int i = 0; i < n; i++) {
-      values[i + 1] = links.get(i).getUntyped(values[i]);
-      if (values[i + 1] == null && guarded.get(i)) {
+      values[i + 1] = links[i].getUntyped(values[i]);
+      if (values[i + 1] == null && fl.guarded()[i]) {
         return source;
       }
     }
     @Nullable Object value = f.apply((C) values[n]);
     for (int i = n - 1; i >= 0; i--) {
-      value = links.get(i).setUntyped(values[i], value);
+      // an unchanged value leaves every record above it unchanged: no copies
+      value = value == values[i + 1] ? values[i] : links[i].setUntyped(values[i], value);
     }
     return (S) value;
   }
 
-  /** Applies {@code f} at the end of the chain, through nested drafts below {@code draft}. */
-  void write(Draft<?> draft, UnaryOperator<C> f) {
-    if (!reaches(draft)) {
+  /**
+   * Applies {@code f} at the end of the chain, through nested drafts below {@code draft}. Guards
+   * are checked once, up front, so the links below need not check them again.
+   */
+  void write(Draft<?> draft, UnaryOperator<C> f, boolean constant) {
+    Flat fl = flat();
+    if (fl.anyGuard() && !reaches(draft)) {
       return;
     }
+    ComponentLens<?, ?, ?>[] links = fl.links();
     Draft<?> current = draft;
-    int last = links.size() - 1;
-    for (int i = 0; i < last; i++) {
-      Draft<?> next = links.get(i).descend(current, links.get(i + 1));
-      if (next == null) {
-        return;
-      }
-      current = next;
+    for (int i = 0; i < size - 1; i++) {
+      current = links[i].descend(current, links[i + 1]);
     }
-    links.get(last).update(current, f, guarded.get(last));
+    links[size - 1].update(current, f, constant);
   }
 
   /**
@@ -116,11 +158,12 @@ final class Chain<S, C extends @Nullable Object> {
    * binding stopped by a guard must not copy the records above the guard.
    */
   private boolean reaches(Draft<?> draft) {
+    Flat f = flat();
     Draft<?> current = draft;
     @Nullable Object value = null;
     boolean inDraft = true;
-    for (int i = 0; i < links.size(); i++) {
-      ComponentLens<?, ?, ?> link = links.get(i);
+    for (int i = 0; i < size; i++) {
+      ComponentLens<?, ?, ?> link = f.links()[i];
       if (inDraft) {
         Draft<?> child = link.child(current);
         if (child != null) {
@@ -132,15 +175,23 @@ final class Chain<S, C extends @Nullable Object> {
       } else {
         value = link.getUntyped(value);
       }
-      if (value == null && guarded.get(i)) {
+      if (value == null && f.guarded()[i]) {
         return false;
       }
     }
     return true;
   }
 
-  /** A binding that applies {@code f} at the end of the chain. */
+  /** A binding that applies {@code f} to the value at the end of the chain. */
   Binding<S> bind(UnaryOperator<C> f) {
-    return new Binding.Component<>(this, f);
+    return new Binding.Component<>(this, f, false);
+  }
+
+  /**
+   * A binding that sets the end of the chain to {@code value}. Unlike {@link #bind}, it never
+   * needs the old value, so a draft open for it is dropped rather than built.
+   */
+  Binding<S> bindConstant(C value) {
+    return new Binding.Component<>(this, _ -> value, true);
   }
 }

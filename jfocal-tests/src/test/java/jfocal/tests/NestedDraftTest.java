@@ -4,15 +4,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Map;
+import jfocal.Affine;
 import jfocal.Binding;
 import jfocal.Lens;
+import jfocal.Optics;
+import jfocal.Traversal;
 import jfocal.Updater;
 import jfocal.sample.counted.Counts;
 import jfocal.sample.counted.Leaf;
+import jfocal.sample.counted.Leaf_;
 import jfocal.sample.counted.Mid;
+import jfocal.sample.counted.Mid_;
 import jfocal.sample.counted.Root;
 import jfocal.sample.counted.Root_;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +46,45 @@ class NestedDraftTest {
   @SuppressWarnings({"unchecked", "rawtypes"})
   private static Binding<Root>[] array(List<Binding<Root>> bindings) {
     return bindings.toArray(new Binding[0]);
+  }
+
+  @Test
+  void pathsComposedWithThenJoinTheDraft() {
+    Lens<Root, String> value = Root_.mid().then(Mid_.leaf()).then(Leaf_.value());
+    Lens<Root, Integer> size = Root_.mid().leaf().then(Leaf_.size());
+    Lens<Root, String> label = Root_.mid().then(Mid_.leaf().value()); // a path on the right
+    Root updated =
+        drafted(
+            ROOT, List.of(value.of("a"), size.modified(s -> s + 1), label.modified(v -> v + "!")));
+    assertThat(Counts.get()).isEqualTo(Map.of("Root", 1, "Mid", 1, "Leaf", 1));
+    assertThat(updated.mid().leaf()).isEqualTo(new Leaf("a!", 2));
+  }
+
+  @Test
+  void opticsNonNullKeepsThePathInTheDraft() {
+    Root spared = new Root("r", new Mid("m", new Leaf("l", 1), new Leaf("s", 1)), 0);
+    Affine<Root, Leaf> spare = Optics.nonNull(Root_.mid().then(Mid_.spare()));
+    Root updated =
+        drafted(
+            spared,
+            List.of(
+                spare.then(Leaf_.value()).of("S"),
+                Root_.mid().label().of("M"),
+                spare.then(Leaf_.size()).modified(n -> n + 1)));
+    assertThat(Counts.get()).isEqualTo(Map.of("Root", 1, "Mid", 1, "Leaf", 1));
+    assertThat(updated.mid().spare()).isEqualTo(new Leaf("S", 2));
+
+    Traversal<Mid, @Nullable Leaf> spareLeaf = Mid_.spare();
+    Traversal<Root, Leaf> spares = Optics.nonNull(Root_.mid().then(spareLeaf));
+    Root again =
+        drafted(
+            spared,
+            List.of(
+                spares.then(Leaf_.value()).of("T"),
+                Root_.mid().label().of("M"),
+                spares.then(Leaf_.size()).modified(n -> n + 2)));
+    assertThat(Counts.get()).isEqualTo(Map.of("Root", 1, "Mid", 1, "Leaf", 1));
+    assertThat(again.mid().spare()).isEqualTo(new Leaf("T", 3));
   }
 
   @Test

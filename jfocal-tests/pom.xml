@@ -34,6 +34,11 @@
       <scope>test</scope>
     </dependency>
     <dependency>
+      <groupId>net.jqwik</groupId>
+      <artifactId>jqwik</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>org.assertj</groupId>
       <artifactId>assertj-core</artifactId>
       <scope>test</scope>
@@ -54,6 +59,30 @@
       <scope>test</scope>
     </dependency>
   </dependencies>
+
+  <profiles>
+    <!-- Puts pitest on the test classpath for scripts/mutation.sh. -->
+    <profile>
+      <id>mutation</id>
+      <dependencies>
+        <dependency>
+          <groupId>org.pitest</groupId>
+          <artifactId>pitest-command-line</artifactId>
+          <scope>test</scope>
+        </dependency>
+        <dependency>
+          <groupId>org.pitest</groupId>
+          <artifactId>pitest-junit5-plugin</artifactId>
+          <scope>test</scope>
+        </dependency>
+        <dependency>
+          <groupId>org.junit.platform</groupId>
+          <artifactId>junit-platform-launcher</artifactId>
+          <scope>test</scope>
+        </dependency>
+      </dependencies>
+    </profile>
+  </profiles>
 
   <build>
     <plugins>
@@ -76,6 +105,10 @@
         <configuration>
           <!-- A real classpath, not a manifest-only jar, so compile tests can pass it to javac. -->
           <useManifestOnlyJar>false</useManifestOnlyJar>
+          <includes>
+            <include>**/*Test.java</include>
+            <include>**/*Properties.java</include>
+          </includes>
           <!-- Error Prone runs inside javac in the test JVM for the compile tests. -->
           <argLine>
             --add-exports jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED

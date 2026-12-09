@@ -32,9 +32,12 @@ public interface Lens<S, A extends @Nullable Object> extends Affine<S, A> {
   @Override
   S set(S source, A value);
 
+  /** {@inheritDoc} Returns {@code source} itself if {@code f} returns the focus unchanged. */
   @Override
   default S modify(S source, UnaryOperator<A> f) {
-    return set(source, f.apply(get(source)));
+    A old = get(source);
+    A updated = f.apply(old);
+    return updated == old ? source : set(source, updated);
   }
 
   /** {@inheritDoc} Empty only when the focus is null. */

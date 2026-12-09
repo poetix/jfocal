@@ -131,6 +131,21 @@ class ReadmeExamplesTest {
   }
 
   @Test
+  void nestedDrafts() {
+    Person updated =
+        Person_.update(BOB)
+            .with(
+                Person_.address().city().name().of("Lyon"),
+                Person_.address().street().of("1 Rue"),
+                Person_.age(42));
+    assertThat(updated.address()).isEqualTo(new Address("1 Rue", null, new City("Lyon", "FR")));
+    assertThat(updated.age()).isEqualTo(42);
+    // components no binding reached are the same objects
+    assertThat(updated.billing()).isSameAs(BOB.billing());
+    assertThat(updated.previous()).isSameAs(BOB.previous());
+  }
+
+  @Test
   void affines() {
     Affine<Person, String> billingStreet = Person_.billing().nonNull().street();
 

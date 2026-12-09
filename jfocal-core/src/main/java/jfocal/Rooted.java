@@ -9,8 +9,8 @@ import org.jspecify.annotations.Nullable;
  * Optics that start with a {@link Chain} of record component lenses, followed by an optional tail:
  * any other optic, from the end of the chain.
  *
- * <p>Composing with another component lens extends the chain while there is no tail; anything else
- * starts or extends the tail. Bindings made from these optics are {@link Binding.Component}s, which
+ * <p>Composing with a component lens, or with another rooted optic, extends the chain while there
+ * is no tail; anything else starts or extends the tail. Bindings made from these optics are {@link Binding.Component}s, which
  * an {@link Updater} applies through drafts: see {@link Chain#write}.
  *
  * <p>{@link ComponentLens#then} creates these; generated paths compose through it.
@@ -33,34 +33,46 @@ final class Rooted {
   @SuppressWarnings({"unchecked", "NullAway"})
   static <S, C extends @Nullable Object, B extends @Nullable Object> Lens<S, B> lens(
       Chain<S, C> chain, Lens<C, B> next) {
-    if (next instanceof ComponentLens<?, ?, ?> link) {
-      return new RootedLens<>(chain.then((ComponentLens<?, ?, B>) link), null);
-    }
-    return new RootedLens<>(chain, next);
+    return switch (next) {
+      case ComponentLens<?, ?, ?> link -> new RootedLens<>(chain.then((ComponentLens<?, ?, B>) link), null);
+      case RootedLens<?, ?, ?> r -> {
+        RootedLens<C, Object, B> rest = (RootedLens<C, Object, B>) r;
+        yield new RootedLens<>(chain.then(rest.chain), rest.tail);
+      }
+      default -> new RootedLens<>(chain, next);
+    };
   }
 
   @SuppressWarnings({"unchecked", "NullAway"})
   static <S, C extends @Nullable Object, B extends @Nullable Object> Affine<S, B> affine(
       Chain<S, C> chain, @Nullable Affine<C, B> next) {
-    if (next == null) {
-      return new RootedAffine<>((Chain<S, B>) chain, null);
-    }
-    if (next instanceof ComponentLens<?, ?, ?> link) {
-      return new RootedAffine<>(chain.then((ComponentLens<?, ?, B>) link), null);
-    }
-    return new RootedAffine<>(chain, next);
+    return switch (next) {
+      case null -> new RootedAffine<>((Chain<S, B>) chain, null);
+      case ComponentLens<?, ?, ?> link -> new RootedAffine<>(chain.then((ComponentLens<?, ?, B>) link), null);
+      case RootedLens<?, ?, ?> r -> {
+        RootedLens<C, Object, B> rest = (RootedLens<C, Object, B>) r;
+        yield new RootedAffine<>(chain.then(rest.chain), rest.tail);
+      }
+      case RootedAffine<?, ?, ?> r -> {
+        RootedAffine<C, Object, B> rest = (RootedAffine<C, Object, B>) r;
+        yield new RootedAffine<>(chain.then(rest.chain), rest.tail);
+      }
+      default -> new RootedAffine<>(chain, next);
+    };
   }
 
   @SuppressWarnings({"unchecked", "NullAway"})
   static <S, C extends @Nullable Object, B extends @Nullable Object> Traversal<S, B> traversal(
       Chain<S, C> chain, @Nullable Traversal<C, B> next) {
-    if (next == null) {
-      return new RootedTraversal<>((Chain<S, B>) chain, null);
-    }
-    if (next instanceof ComponentLens<?, ?, ?> link) {
-      return new RootedTraversal<>(chain.then((ComponentLens<?, ?, B>) link), null);
-    }
-    return new RootedTraversal<>(chain, next);
+    return switch (next) {
+      case null -> new RootedTraversal<>((Chain<S, B>) chain, null);
+      case ComponentLens<?, ?, ?> link -> new RootedTraversal<>(chain.then((ComponentLens<?, ?, B>) link), null);
+      case Base<?, ?, ?, ?> r -> {
+        Base<C, Object, B, Traversal<Object, B>> rest = (Base<C, Object, B, Traversal<Object, B>>) r;
+        yield new RootedTraversal<>(chain.then(rest.chain), rest.tail);
+      }
+      default -> new RootedTraversal<>(chain, next);
+    };
   }
 
   /**
@@ -87,7 +99,7 @@ final class Rooted {
     }
 
     final Binding<S> bindValue(A value) {
-      return chain.bind(c -> tail == null ? (C) value : tail.set(c, value));
+      return tail == null ? chain.bindConstant((C) value) : chain.bind(c -> tail.set(c, value));
     }
 
     final Binding<S> bindFunction(UnaryOperator<A> f) {

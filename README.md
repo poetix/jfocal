@@ -37,7 +37,8 @@ Modules:
 | --- | --- |
 | `jfocal-core` | `Traversal`, `Affine`, `Lens`, `Prism`, `Optics`, `Binding`, `Updater`, `@Focus`, and the path classes in `jfocal.path`. JPMS module `jfocal`. |
 | `jfocal-processor` | The annotation processor. Depends only on `java.compiler` and JSpecify. |
-| `jfocal-tests` | A sample domain run through the processor and NullAway; law, behaviour and compile tests. |
+| `jfocal-tests` | A sample domain run through the processor and NullAway; behaviour, compile, property and torture tests. |
+| `jfocal-benchmarks` | JMH benchmarks; run with `scripts/bench.sh`. |
 
 To use it, depend on `jfocal-core` and add `jfocal-processor` to `annotationProcessorPaths`.
 
@@ -240,27 +241,159 @@ Person updated = Person_.update(person).with(
     Person_.address().city().name().of("Lyon"));
 ```
 
-Every generated path starts with a chain of component lenses, such as `address → city → name`,
-and the optic remembers the chain. A binding made from it means "update the end of this chain".
-`update` copies the record's components into a private draft (one mutable field per component).
-Each binding walks its chain down through the drafts, opening a nested draft for each record it
-passes through, and updates the field at the end. Bindings that share a prefix share the drafts.
-At the end, the drafts are built innermost first, each with one constructor call. The update
-above builds one `Person`, one `Address` and one `City`, and records it doesn't touch are reused
-as they are.
+Bindings apply in order, and each one sees the result of the bindings before it. The result is
+always the same as applying them one at a time, but `update` doesn't actually work that way: it
+uses drafts to build each record it changes only once.
 
-The chain continues through `nonNull()`. If the value there is null, the binding does nothing and
-opens no drafts. The chain ends at the first step that isn't a component lens, such as a prism,
-`each()` or `at(...)`. The rest of the path is applied to the value at the end of the chain. A
-binding that needs a whole record, such as `Person_.address().modified(f)` after deep changes to
-the address, builds that record's draft first, so it sees those changes.
+### Nested drafts
 
-The exception is a binding from an optic that doesn't start at a component, such as a
-hand-written `Lens.from(...)` over the whole record. That binding needs a real record, so
-`update` builds one, applies the binding to it, and continues with a fresh draft.
+Applying bindings one at a time copies every record on each binding's path, every time:
 
-The result is always the same as applying the bindings one at a time, provided the constructor
-does not normalise its arguments.
+```java
+Person updated = Person_.update(person).with(
+    Person_.address().city().name().of("Lyon"),   // copies City, Address, Person
+    Person_.address().street().of("1 Rue"),       // copies Address, Person
+    Person_.age(42));                              // copies Person
+```
+
+That would be six constructor calls: three `Person`, two `Address`, one `City`. `update` makes
+three, one for each record that changes.
+
+**Paths remember their components.** Every generated path starts with a chain of component lenses.
+`Person_.address().city().name()` is the chain `address → city → name`, and the optic keeps that
+chain as it is composed. A binding made from it means "apply this function to the field at the end
+of `address → city → name`".
+
+**A draft is a mutable copy of one record.** Every companion generates a private draft class with
+one mutable field per component. `update(person)` opens a draft for `Person`. Each binding walks
+its chain down from there, opening a draft for each record it passes through, or reusing one that
+is already open, and changes the field at the end. After the three bindings above, the drafts look
+like this:
+
+```
+Person draft   name  nickname  age = 42  address  billing  previous
+                                            │
+                                            ▼
+Address draft  street = "1 Rue"  postcode  city
+                                            │
+                                            ▼
+City draft     name = "Lyon"  country
+```
+
+**Drafts are built innermost first.** When the bindings run out, the `City` draft is built and
+written into the `Address` draft's `city` field. Then the `Address` draft is built and written into
+the `Person` draft, and the `Person` draft is built. Each build is one call to the canonical
+constructor. The `billing` and `previous` components were never opened, so the new `Person` holds
+the same objects as the old one.
+
+Rules that keep the result equal to applying the bindings one at a time:
+
+- **Shared prefixes share drafts.** Every binding under `address` writes into the same `Address`
+  draft, in order.
+- **Reading a whole record builds its draft first.** `Person_.address().modified(f)` after deep
+  changes to the address builds the `Address` draft, so `f` sees those changes. A later deep
+  binding opens a new draft from `f`'s result.
+- **Replacing a component discards the drafts below it.** After `Person_.address(newAddress)`, the
+  earlier changes to the old address are gone, as they would be if the bindings were applied one at
+  a time. Later deep bindings open drafts from `newAddress`.
+- **`nonNull()` stays in the chain.** If the value is null, the binding does nothing. The whole path
+  is checked before any draft is opened, so a binding that stops at a null copies nothing.
+- **The chain ends at the first step that isn't a component lens**, such as a prism, `each()` or
+  `at(...)`. The rest of the path is applied to the value at the end of the chain:
+  `Person_.previous().each().street().of(s)` updates the `previous` field of the `Person` draft,
+  but copies the list and each `Address` in it normally.
+- **Bindings from other optics see a real record.** A binding from an optic with no chain, such as
+  a hand-written `Lens.from(...)` over the whole `Person`, needs a `Person`. The drafts are built,
+  the binding is applied, and a new draft is opened from the result.
+- **Generic records and type variables work too.** A component typed by a type variable returns a
+  plain optic, but re-entering paths with `focus(...)` keeps the chain:
+  `Address_.focus(Holder_.pair().second()).city().name().of("Lyon")` uses drafts all the way down.
+
+Equality with one-at-a-time application assumes the constructors don't normalise their arguments.
+If one does, its compact constructor runs once on the final values rather than once per binding.
+[`NestedDraftTest`](jfocal-tests/src/test/java/jfocal/tests/NestedDraftTest.java) counts
+constructor calls to check all of this.
+
+## Performance
+
+Measured with JMH on JDK 25 (`scripts/bench.sh`, which passes its arguments to JMH; with none it
+runs every benchmark with the GC profiler). Times are averages per operation on one machine, so
+read them as ratios rather than absolutes.
+
+| Operation | jfocal | Handwritten |
+| --- | --- | --- |
+| `get` four levels deep, path in a static field | 12.7 ns | 0.8 ns |
+| `set` four levels deep, path in a static field | 35.8 ns, 168 B | 11.6 ns, 128 B |
+| the same `set`, path built at the call site | 44.2 ns, 536 B | |
+| `set` at depth 64 | 348 ns, 1.8 KB | |
+| `modify` every element of a 10,000-element list | 341 µs | 285 µs |
+| `toList` over the same list | 104 µs | 44 µs |
+| `update(...).with(...)`, 5 bindings, 4 records deep | 213 ns, 800 B | 12.9 ns, 128 B |
+| the same 5 bindings applied one at a time | 103 ns, 568 B | |
+
+The cost of a deep `set` grows linearly with depth, and so does the cost of building a path. Each
+step adds one link to a shared chain, so a path of depth 64 is built in 0.37 µs.
+
+What to watch for:
+
+- **Keep paths you use in a loop.** A path is immutable and safe to share, so a `static final`
+  field works. Building one costs about as much as using it.
+- **`update` saves constructor calls, not time.** It builds each changed record once, where
+  bindings applied one at a time copy every record on the path once per binding. For a handful of
+  bindings on small records the one-at-a-time version is about twice as fast, because the draft
+  machinery costs more than the copies it saves. Use `update` when constructors are expensive
+  (validation, defensive copies), when records are wide, or when many bindings share a long path.
+- **Indexed bindings copy the whole list.** Each `at(i)` binding copies the list it changes, so
+  ten `at` bindings on a 10,000-element list take 36 µs against 12 µs for one `modify` of the
+  list that changes all ten elements. Batch changes to a collection into one function.
+- **Traversals allocate.** `modify` over a list copies it once, close to handwritten code; a
+  `modify` that changes nothing returns the source and allocates only the traversal's
+  bookkeeping. `toList` is about twice the handwritten cost.
+- **Unchanged means identical.** Every optic returns its source, not an equal copy, when the new
+  focus is the same object as the old one, so `modify(x -> x)` allocates nothing on the path and
+  `==` is a valid "did anything change?" test.
+
+## Testing
+
+```sh
+mvn install                 # unit, compile, property and torture tests
+scripts/bench.sh DeepSet    # JMH benchmarks whose names match DeepSet
+scripts/mutation.sh         # pitest over jfocal-core; report in target/pit-reports
+```
+
+Build from clean (`mvn clean install`) after changing `jfocal-core`. When an incremental build
+reads the core classes from bytecode, NullAway does not see the `@Nullable` bounds on their type
+variables and reports errors that a clean build does not.
+
+- **Properties** (jqwik, `jfocal.properties`). The lens, affine, prism and traversal laws, over
+  generated records and every kind of generated path, including paths through nullable
+  components, lists, maps and type variables. For random sequences of up to eight bindings,
+  `update` gives the same result as applying the bindings one at a time, and builds each record
+  at most once for each binding that reads it.
+- **Torture tests** (`TortureTest`). Records sharing a child, mutable maps, and cycles built
+  through mutable maps; see below.
+- **Mutation testing** (pitest, `STRONGER` mutators, over `jfocal-core`). 231 of 235 mutants are
+  killed. The four survivors are equivalent: removing a cache, an early exit that only saves
+  work, or a defensive type check gives the same results.
+
+### Shared children, mutable maps and cycles
+
+jfocal treats records as values. It copies what it changes, keeps what it doesn't, and never
+mutates a source. In practice:
+
+- **Shared children.** If `address` and `previous[0]` refer to the same `City`, updating the city
+  through one path copies it there and leaves the other reference pointing at the original. An
+  update does not preserve aliasing. A traversal that reaches the same object by two paths visits
+  it, and calls your function, once per path.
+- **Mutable maps.** Optics into a `HashMap` component never mutate it: a changed map is a new,
+  unmodifiable copy. A record whose map is unchanged keeps the same mutable map, so a later
+  mutation through the original is visible in the updated record too. A function that mutates the
+  map it is given fails with `ConcurrentModificationException`.
+- **Cycles.** A mutable map lets a record graph contain itself, and an optic can close the cycle.
+  `get`, `set` and deep updates terminate. A deep update copies each record it passes through, so
+  the result has the cycle unrolled to the depth the update reached. Record `equals`, `hashCode` and
+  `toString` recurse, though, and overflow the stack on a cycle. Set traversals hash their
+  elements, so `setEach` overflows too.
 
 ## Limits
 

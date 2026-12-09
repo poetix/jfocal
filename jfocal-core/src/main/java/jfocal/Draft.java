@@ -13,19 +13,25 @@ import org.jspecify.annotations.Nullable;
  * @param <S> the record type
  */
 public abstract class Draft<S> {
-  private final @Nullable Draft<?>[] children;
-  private final @Nullable Runnable[] settlers;
+  private final int components;
+
+  /** Nested drafts by component index; allocated when the first is opened. */
+  private @Nullable Draft<?> @Nullable [] children;
+
+  /** For a nested draft: the component lens that writes it back into its parent. */
+  private @Nullable ComponentLens<?, ?, ?> slot;
 
   /** @param components the number of record components */
   protected Draft(int components) {
-    this.children = new Draft<?>[components];
-    this.settlers = new Runnable[components];
+    this.components = components;
   }
 
   /** Builds the record: settles nested drafts, then calls the canonical constructor. */
   public final S build() {
-    for (int i = 0; i < children.length; i++) {
-      settle(i);
+    if (children != null) {
+      for (int i = 0; i < components; i++) {
+        settle(i);
+      }
     }
     return construct();
   }
@@ -35,28 +41,32 @@ public abstract class Draft<S> {
 
   /** The nested draft open for component {@code index}, if any. */
   final @Nullable Draft<?> child(int index) {
-    return children[index];
+    return children == null ? null : children[index];
   }
 
-  /** Records a nested draft for component {@code index}; {@code settle} writes it back. */
-  final void adopt(int index, Draft<?> child, Runnable settle) {
+  /** Records a nested draft for component {@code index}, which {@code slot} writes back. */
+  final void adopt(int index, Draft<?> child, ComponentLens<?, ?, ?> slot) {
+    if (children == null) {
+      children = new Draft<?>[components];
+    }
     children[index] = child;
-    settlers[index] = settle;
+    child.slot = slot;
   }
 
   /** Builds the nested draft for component {@code index}, if one is open, into the field. */
+  @SuppressWarnings("NullAway") // slot is set on every adopted draft
   final void settle(int index) {
-    Runnable settle = settlers[index];
-    if (settle != null) {
+    Draft<?> child = child(index);
+    if (child != null) {
       children[index] = null;
-      settlers[index] = null;
-      settle.run();
+      child.slot.putUntyped(this, child.build());
     }
   }
 
   /** Drops any nested draft for component {@code index}: the field is about to be replaced. */
   final void discard(int index) {
-    children[index] = null;
-    settlers[index] = null;
+    if (children != null) {
+      children[index] = null;
+    }
   }
 }

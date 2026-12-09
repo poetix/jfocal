@@ -46,10 +46,12 @@ public sealed interface Binding<S> permits Binding.Modify, Binding.Component {
   final class Component<S, C extends @Nullable Object> implements Binding<S> {
     private final Chain<S, C> chain;
     private final UnaryOperator<C> update;
+    private final boolean constant;
 
-    Component(Chain<S, C> chain, UnaryOperator<C> update) {
+    Component(Chain<S, C> chain, UnaryOperator<C> update, boolean constant) {
       this.chain = chain;
       this.update = update;
+      this.constant = constant;
     }
 
     @Override
@@ -62,7 +64,7 @@ public sealed interface Binding<S> permits Binding.Modify, Binding.Component {
     }
 
     void writeTo(Draft<?> draft) {
-      chain.write(draft, update);
+      chain.write(draft, update, constant);
     }
   }
 }

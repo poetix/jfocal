@@ -69,7 +69,7 @@ public final class ComponentLens<S, D extends Draft<S>, A extends @Nullable Obje
 
   @Override
   public Binding<S> of(A value) {
-    return Chain.of(this).bind(_ -> value);
+    return Chain.of(this).bindConstant(value);
   }
 
   @Override
@@ -136,38 +136,43 @@ public final class ComponentLens<S, D extends Draft<S>, A extends @Nullable Obje
   }
 
   /**
-   * Returns the nested draft for this component in {@code parent}, opening it with {@code next}'s
-   * record type if needed; {@code null} if the component is null, so there is nothing below it to
-   * update (only possible after {@code nonNull()}, which guards the link).
+   * The nested draft for this component in {@code parent}, opened with {@code next}'s draft type
+   * if not already open. The caller has checked, with {@code Chain.reaches}, that the component
+   * is not null.
    */
   @SuppressWarnings({"unchecked", "NullAway"})
-  @Nullable Draft<?> descend(Draft<?> parent, ComponentLens<?, ?, ?> next) {
+  Draft<?> descend(Draft<?> parent, ComponentLens<?, ?, ?> next) {
     D d = draft(parent);
     Draft<?> child = d.child(index);
     if (child != null) {
       return child;
     }
-    A value = take.apply(d);
-    if (value == null) {
-      return null;
-    }
-    Draft<A> opened = ((ComponentLens<A, ?, ?>) next).openDraft(value);
-    d.adopt(index, opened, () -> put.accept(d, opened.build()));
+    Draft<A> opened = ((ComponentLens<A, ?, ?>) next).openDraft(take.apply(d));
+    d.adopt(index, opened, this);
     return opened;
   }
 
-  /** Applies {@code f} to this component in {@code parent}. */
+  /**
+   * Applies {@code f} to this component in {@code parent}; the caller has checked any guard. If
+   * {@code f} ignores the old value ({@code constant}), a nested draft open for the component is
+   * dropped without being built; otherwise it is built first, so that {@code f} sees its changes.
+   */
+  /** Writes {@code value}, a built nested draft, to this component in {@code parent}. */
   @SuppressWarnings({"unchecked", "NullAway"})
-  void update(Draft<?> parent, UnaryOperator<?> f, boolean guarded) {
+  void putUntyped(Draft<?> parent, @Nullable Object value) {
+    put.accept(draft(parent), (A) value);
+  }
+
+  @SuppressWarnings({"unchecked", "NullAway"})
+  void update(Draft<?> parent, UnaryOperator<?> f, boolean constant) {
     D d = draft(parent);
-    d.settle(index);
-    A value = take.apply(d);
-    if (guarded && value == null) {
-      return;
+    if (constant) {
+      d.discard(index);
+      put.accept(d, ((UnaryOperator<A>) f).apply(null));
+    } else {
+      d.settle(index);
+      put.accept(d, ((UnaryOperator<A>) f).apply(take.apply(d)));
     }
-    A updated = ((UnaryOperator<A>) f).apply(value);
-    d.discard(index);
-    put.accept(d, updated);
   }
 
   private D openDraft(S source) {
