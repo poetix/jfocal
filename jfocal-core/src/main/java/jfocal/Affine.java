@@ -1,0 +1,78 @@
+package jfocal;
+
+import java.util.Optional;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * An optic that focuses on at most one value of type {@code A} inside a value of type {@code S}.
+ *
+ * <p>Also known as an optional optic; it is not called {@code Optional} here to avoid confusion
+ * with {@link java.util.Optional}. When the focus is absent, {@link #set} and {@link #modify}
+ * return the source unchanged.
+ *
+ * <p>Laws, in addition to those of {@link Traversal}:
+ *
+ * <ul>
+ *   <li>if {@code find(s)} is {@code Optional.of(a)}, then {@code set(s, a)} equals {@code s};
+ *   <li>if {@code find(s)} is present, then {@code find(set(s, b))} is {@code Optional.of(b)}.
+ * </ul>
+ *
+ * @param <S> the source type
+ * @param <A> the focus type; may be nullable
+ */
+public interface Affine<S, A extends @Nullable Object> extends Traversal<S, A> {
+
+  /**
+   * Returns the focus, or empty if there is none.
+   *
+   * <p>If {@code A} is nullable and the focus is present but null, the result is also empty.
+   * Use {@link Lens#get} to tell the two apart.
+   */
+  Optional<A> find(S source);
+
+  @Override
+  S set(S source, A value);
+
+  @Override
+  default S modify(S source, UnaryOperator<A> f) {
+    return find(source).map(a -> set(source, f.apply(a))).orElse(source);
+  }
+
+  @Override
+  default void forEach(S source, Consumer<? super A> action) {
+    find(source).ifPresent(action);
+  }
+
+  /** Returns {@code true} if {@code source} has a focus. */
+  default boolean matches(S source) {
+    return find(source).isPresent();
+  }
+
+  /** Composes this optic with {@code next}; the result is affine. */
+  default <B extends @Nullable Object> Affine<S, B> then(Affine<A, B> next) {
+    Affine<S, A> outer = this;
+    return Affine.from(
+        s -> outer.find(s).flatMap(next::find),
+        (s, b) -> outer.modify(s, a -> next.set(a, b)));
+  }
+
+  /** Builds an affine optic from a partial getter and a setter. */
+  static <S, A extends @Nullable Object> Affine<S, A> from(
+      Function<S, Optional<A>> find, BiFunction<S, A, S> set) {
+    return new Affine<>() {
+      @Override
+      public Optional<A> find(S source) {
+        return find.apply(source);
+      }
+
+      @Override
+      public S set(S source, A value) {
+        return find.apply(source).isPresent() ? set.apply(source, value) : source;
+      }
+    };
+  }
+}

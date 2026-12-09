@@ -1,0 +1,38 @@
+package jfocal.path;
+
+import java.util.Optional;
+import jfocal.Binding;
+import jfocal.Prism;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Base class for prism paths: a prism that also has navigation methods.
+ *
+ * @param <S> the source type
+ * @param <A> the focus type
+ */
+public abstract class PrismPath<S, A extends @Nullable Object> implements Prism<S, A> {
+  /** The prism this path delegates to. */
+  protected final Prism<S, A> optic;
+
+  /** Wraps {@code optic}. */
+  protected PrismPath(Prism<S, A> optic) {
+    this.optic = optic;
+  }
+
+  @Override
+  public final Optional<A> match(S source) {
+    return optic.match(source);
+  }
+
+  @Override
+  public final S build(A value) {
+    return optic.build(value);
+  }
+
+  /** Delegates, so a path over a component lens still makes component bindings. */
+  @Override
+  public final Binding<S> of(A value) {
+    return optic.of(value);
+  }
+}
