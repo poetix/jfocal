@@ -47,11 +47,11 @@ public final class Updater<S> {
    * An updater that applies component bindings through a draft of {@code source}, building the
    * record once. Generated companions call this.
    *
-   * @param draftType the companion's draft class
+   * @param draftType the companion's draft class; for a generic record, its raw class literal
    * @param open makes a draft from a record
    */
   public static <S, D extends Draft<S>> Updater<S> drafted(
-      S source, Class<D> draftType, Function<S, D> open) {
+      S source, Class<?> draftType, Function<S, D> open) {
     return new Updater<>(source, (s, bindings) -> drafted(s, draftType, open, bindings));
   }
 
@@ -70,7 +70,7 @@ public final class Updater<S> {
   }
 
   private static <S, D extends Draft<S>> S drafted(
-      S source, Class<D> draftType, Function<S, D> open, Binding<S>[] bindings) {
+      S source, Class<?> draftType, Function<S, D> open, Binding<S>[] bindings) {
     S current = source;
     @Nullable D draft = null;
     for (Binding<S> b : bindings) {

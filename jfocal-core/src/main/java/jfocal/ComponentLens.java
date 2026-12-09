@@ -25,7 +25,7 @@ public final class ComponentLens<S, D extends Draft<S>, A extends @Nullable Obje
     implements Lens<S, A>, Rooted.Narrowing {
   private final Function<S, A> get;
   private final BiFunction<S, A, S> set;
-  private final Class<D> draftType;
+  private final Class<?> draftType;
   private final Function<S, D> open;
   private final int index;
   private final Function<D, A> take;
@@ -34,7 +34,7 @@ public final class ComponentLens<S, D extends Draft<S>, A extends @Nullable Obje
   /**
    * @param get reads the component
    * @param set copies the record with the component replaced
-   * @param draftType the record's draft class
+   * @param draftType the record's draft class; for a generic record, its raw class literal
    * @param open makes a draft from a record
    * @param index the component's position in the canonical constructor
    * @param take reads the component from a draft
@@ -43,7 +43,7 @@ public final class ComponentLens<S, D extends Draft<S>, A extends @Nullable Obje
   public ComponentLens(
       Function<S, A> get,
       BiFunction<S, A, S> set,
-      Class<D> draftType,
+      Class<?> draftType,
       Function<S, D> open,
       int index,
       Function<D, A> take,
@@ -102,8 +102,17 @@ public final class ComponentLens<S, D extends Draft<S>, A extends @Nullable Obje
 
   // ------------------------------------------------------------ untyped access for Chain
 
-  Class<D> draftType() {
+  Class<?> draftType() {
     return draftType;
+  }
+
+  /**
+   * {@code parent} as this record's draft. The class check makes the cast safe for generic
+   * records too: a draft only ever holds components of the record it was opened from.
+   */
+  @SuppressWarnings("unchecked")
+  private D draft(Draft<?> parent) {
+    return (D) draftType.cast(parent);
   }
 
   @SuppressWarnings({"unchecked", "NullAway"})
@@ -118,12 +127,12 @@ public final class ComponentLens<S, D extends Draft<S>, A extends @Nullable Obje
 
   /** The nested draft open for this component in {@code parent}, if any. */
   @Nullable Draft<?> child(Draft<?> parent) {
-    return draftType.cast(parent).child(index);
+    return draft(parent).child(index);
   }
 
   /** This component's value in {@code parent}, which has no nested draft open for it. */
   @Nullable Object takeUntyped(Draft<?> parent) {
-    return take.apply(draftType.cast(parent));
+    return take.apply(draft(parent));
   }
 
   /**
@@ -133,7 +142,7 @@ public final class ComponentLens<S, D extends Draft<S>, A extends @Nullable Obje
    */
   @SuppressWarnings({"unchecked", "NullAway"})
   @Nullable Draft<?> descend(Draft<?> parent, ComponentLens<?, ?, ?> next) {
-    D d = draftType.cast(parent);
+    D d = draft(parent);
     Draft<?> child = d.child(index);
     if (child != null) {
       return child;
@@ -150,7 +159,7 @@ public final class ComponentLens<S, D extends Draft<S>, A extends @Nullable Obje
   /** Applies {@code f} to this component in {@code parent}. */
   @SuppressWarnings({"unchecked", "NullAway"})
   void update(Draft<?> parent, UnaryOperator<?> f, boolean guarded) {
-    D d = draftType.cast(parent);
+    D d = draft(parent);
     d.settle(index);
     A value = take.apply(d);
     if (guarded && value == null) {

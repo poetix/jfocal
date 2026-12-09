@@ -183,10 +183,20 @@ final class CompanionWriter {
 
   /**
    * Whether this companion has a draft, letting {@code update} apply component bindings with one
-   * constructor call. Generic records do not: their draft's class literal would be a raw type.
+   * constructor call per record. Every record has one; sealed types do not.
    */
   private boolean drafted() {
-    return model instanceof Model.Product && typeParams.isEmpty();
+    return model instanceof Model.Product;
+  }
+
+  /** The draft class, without type arguments: for class literals. */
+  private String draftClass() {
+    return Names.companionQualified(model.element()) + ".Draft";
+  }
+
+  /** The draft type, with the record's type arguments: for types and constructor references. */
+  private String draftType() {
+    return draftClass() + (typeArgs.isEmpty() ? "" : "<" + typeArgs + ">");
   }
 
   /** {@code Person_.age(42)}: the lens's {@code of}, as a one-argument overload. */
@@ -208,7 +218,6 @@ final class CompanionWriter {
 
   private void updateMethod(StringBuilder out) {
     String source = local("source");
-    String draft = Names.companionQualified(model.element()) + ".Draft";
     out.append('\n')
         .append("  /**\n")
         .append("   * Starts an update of {@code ").append(source).append("}: {@code update(").append(source)
@@ -223,8 +232,8 @@ final class CompanionWriter {
         .append("> update(").append(self).append(' ').append(source).append(") {\n")
         .append("    return jfocal.Updater.");
     if (drafted()) {
-      out.append("drafted(").append(source).append(", ").append(draft).append(".class, ")
-          .append(draft).append("::new);\n");
+      out.append("drafted(").append(source).append(", ").append(draftClass()).append(".class, ")
+          .append(draftType()).append("::new);\n");
     } else {
       out.append("of(").append(source).append(");\n");
     }
@@ -259,7 +268,8 @@ final class CompanionWriter {
     String s = local("source");
     out.append('\n')
         .append("  /** Mutable copy of the components, for {@link #update}. */\n")
-        .append("  private static final class Draft extends jfocal.Draft<").append(self).append("> {\n");
+        .append("  private static final class Draft").append(typeParams.isEmpty() ? "" : "<" + typeParams + ">")
+        .append(" extends jfocal.Draft<").append(self).append("> {\n");
     for (Model.Component c : components) {
       out.append("    ").append(fieldType(c)).append(' ').append(c.name()).append(";\n");
     }
@@ -313,14 +323,13 @@ final class CompanionWriter {
               p.components().stream()
                   .map(d -> d == c ? "v$" : "s$." + d.name() + "()")
                   .collect(Collectors.joining(", "));
-          String draft = Names.companionQualified(model.element()) + ".Draft";
           rawMethod(out, "jfocal.Lens", focus, c.name(),
               drafted()
-                  ? "new jfocal.ComponentLens<" + self + ", " + draft + ", " + focus + ">(\n"
+                  ? "new jfocal.ComponentLens<" + self + ", " + draftType() + ", " + focus + ">(\n"
                       + "          s$ -> s$." + c.name() + "(),\n"
                       + "          (s$, v$) -> " + construct(self, args) + ",\n"
-                      + "          " + draft + ".class,\n"
-                      + "          " + draft + "::new,\n"
+                      + "          " + draftClass() + ".class,\n"
+                      + "          " + draftType() + "::new,\n"
                       + "          " + index + ",\n"
                       + "          d$ -> d$." + c.name() + ",\n"
                       + "          (d$, v$) -> d$." + c.name() + " = v$)"

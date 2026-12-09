@@ -266,9 +266,8 @@ does not normalise its arguments.
 
 - **Components typed by a type variable.** `Pair<A, B>.second()` is a plain `Lens<…, B>`, because
   Java has no higher-kinded types for the path to carry `B`'s navigation. Resume with the target's
-  companion: `Address_.focus(Holder_.pair().second()).city()`.
-- **Generic records don't get a draft**, because the draft's class literal would be a raw type.
-  Their `update` applies bindings one at a time, building a copy for each.
+  companion: `Address_.focus(Holder_.pair().second()).city()`. Paths re-entered this way still
+  update through drafts, so `update` builds each changed record once even across a type variable.
 - **Normalising constructors break lens laws.** Setters use the canonical constructor, so a
   compact constructor that normalises its arguments breaks set-get. Its invariants still hold on
   every update.
