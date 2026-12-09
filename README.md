@@ -44,7 +44,7 @@ To use it, depend on `jfocal-core` and add `jfocal-processor` to `annotationProc
 ## Optics
 
 ```
-Traversal<S, A>        zero or more foci           modify, forEach, set, toList, of
+Traversal<S, A>        zero or more foci           modify, forEach, set, toList, of, modified
   └ Affine<S, A>       zero or one                 find
       ├ Lens<S, A>     exactly one                 get
       └ Prism<S, A>    one case of a sum type      match, build
@@ -70,7 +70,7 @@ traversal (see the next section).
 
 Overloads pick the result kind at compile time. Generated paths follow the same table, so you
 rarely call `then` yourself. Factories are `Lens.from(get, set)`, `Prism.from(match, build)` and so
-on. `of(value)` makes a `Binding`.
+on. `of(value)` and `modified(f)` make a `Binding`.
 
 ### What "affine" means
 
@@ -143,12 +143,14 @@ Drawing bigger = Drawing_.layers().each().circle().radius().modify(drawing, r ->
 Drawing mono   = Drawing_.layers().each().colour().set(drawing, "black");                // every shape
 ```
 
-A traversal can also be a binding, mixed in with component bindings in an `update`:
+A traversal can also be a binding, mixed in with component bindings in an `update`. Use
+`of(value)` to set every focus, or `modified(f)` to apply a function to every focus:
 
 ```java
 Company updated = Company_.update(acme).with(
     Company_.name("Acme Ltd"),
-    Company_.staff().each().address().city().country().of("GB"));
+    Company_.staff().each().address().city().country().of("GB"),
+    Company_.staff().each().age().modified(age -> age + 1));
 ```
 
 A traversal you write yourself composes the same way. It needs two functions: one to rebuild the
@@ -224,8 +226,19 @@ Generic hierarchies work when each subtype passes its type parameters straight t
 
 ### Bindings and `update`
 
-`optic.of(value)` binds a value to any optic. `Person_.age(42)` is shorthand for
-`Person_.age().of(42)`. `Person_.update(p).with(b1, b2, ...)` applies bindings left to right.
+`optic.of(value)` binds a value to any optic, and `optic.modified(f)` binds a function.
+`Person_.age(42)` is shorthand for `Person_.age().of(42)`. `Person_.update(p).with(b1, b2, ...)`
+applies bindings left to right:
+
+```java
+Affine<Person, String> postcode = Person_.address().postcode().nonNull();
+
+Person updated = Person_.update(person).with(
+    Person_.address(newAddress),
+    Person_.age(42),
+    postcode.modified(String::toUpperCase),          // applies to newAddress's postcode
+    Person_.address().city().name().of("Lyon"));
+```
 
 A binding made from one of the record's own component lenses carries its place in the canonical
 constructor. `update` collects each run of such bindings into a private draft (one mutable field

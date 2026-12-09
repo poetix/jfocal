@@ -107,6 +107,30 @@ class ReadmeExamplesTest {
   }
 
   @Test
+  void modifiedBindings() {
+    Address newAddress = new Address("9 New Rd", "e1 6an", LONDON);
+    Affine<Person, String> postcode = Person_.address().postcode().nonNull();
+
+    Person updated =
+        Person_.update(ALICE)
+            .with(
+                Person_.address(newAddress),
+                Person_.age(42),
+                postcode.modified(String::toUpperCase),
+                Person_.address().city().name().of("Lyon"));
+
+    assertThat(updated.address()).isEqualTo(new Address("9 New Rd", "E1 6AN", new City("Lyon", "UK")));
+    assertThat(updated.age()).isEqualTo(42);
+
+    // With no focus, a modified binding does nothing.
+    assertThat(Person_.update(ALICE).with(Person_.billing().nonNull().street().modified(String::trim)))
+        .isEqualTo(ALICE);
+    // On a traversal it applies to every focus.
+    Company older = Company_.update(ACME).with(Company_.staff().each().age().modified(a -> a + 1));
+    assertThat(Company_.staff().each().age().toList(older)).containsExactly(31, 41);
+  }
+
+  @Test
   void affines() {
     Affine<Person, String> billingStreet = Person_.billing().nonNull().street();
 

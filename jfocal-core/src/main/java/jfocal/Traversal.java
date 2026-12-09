@@ -44,6 +44,14 @@ public interface Traversal<S, A extends @Nullable Object> {
     return new Binding.Modify<>(s -> set(s, value));
   }
 
+  /**
+   * Binds {@code f} to this optic: the result applies {@code f} to every focus when applied. The
+   * function version of {@link #of}. See {@link Binding}.
+   */
+  default Binding<S> modified(UnaryOperator<A> f) {
+    return new Binding.Modify<>(s -> modify(s, f));
+  }
+
   /** Returns the foci of {@code source} as an unmodifiable list, which may contain nulls. */
   default List<A> toList(S source) {
     List<A> out = new ArrayList<>();
